@@ -139,7 +139,7 @@ For in-depth information, see the dedicated documentation files:
 - **[ARCHITECTURE.md](docs/ARCHITECTURE.md)** — module overview, data flow, and design decisions
 - **[CREASE_FORMAT.md](docs/CREASE_FORMAT.md)** — crease semantics and the JSON input format (validated against the JSON Schema)
 - **[SIMULATION.md](docs/SIMULATION.md)** — MuJoCo XML model structure, the step loop, rendering, and the `origami-render` CLI
-- **[EVALUATION.md](docs/EVALUATION.md)** — fitness semantics and sequential/parallel population evaluation
+- **[EVALUATION.md](docs/EVALUATION.md)** — fitness semantics and C++ thread-pool batch population evaluation
 - **[TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)** — install, headless, pattern-validity, and simulation-stability issues
 - **[GLOSSARY.md](docs/GLOSSARY.md)** — domain terminology
 - **[CONTRIBUTING.md](docs/CONTRIBUTING.md)** — dev setup, checks, and the PR process

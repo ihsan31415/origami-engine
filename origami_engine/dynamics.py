@@ -60,6 +60,7 @@ def run_simulation(
     xml, info = generate_xml(pat, normalized)
     model = mujoco.MjModel.from_xml_string(xml)
     data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
 
     initial_centroid = paper_centroid(model, data)
     target_angles = np.asarray(info["targets"], dtype=float)

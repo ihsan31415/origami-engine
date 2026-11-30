@@ -42,8 +42,29 @@ evaluate_individual(
 ```
 
 - Returns a `float` (the forward displacement), or a `dict` when `return_details=True` with keys: `displacement`, `initial_centroid`, `final_centroid`, `duration`, `trajectory` (normalized), `n_faces`, `n_loops`.
-- Internally: `normalize_creases` → `run_simulation(...)` (same `duration`/`fold_duration`/`vibrate`/amps/`freq`) → `compute_forward_displacement`.
-- Raises: `ValueError` for `duration <= 0`, invalid crease input, invalid pattern (`"invalid crease pattern: ..."` via `run_simulation`), bad trajectory; `FloatingPointError` on unstable simulation.
+- Internally: `normalize_creases` → `build_pattern` → `compile_model` → precomputed `(n_steps, nu)` control matrix → `mj_step` loop. It uses the same compiled model and native table servos as `evaluate_batch`, so single and batch scores agree exactly.
+- Raises: `ValueError` for `duration <= 0`, invalid crease input, invalid pattern (`"invalid crease pattern: ..."`), bad trajectory; `FloatingPointError` on unstable simulation.
+
+## `evaluate_batch(...)`
+
+```python
+evaluate_batch(
+    creases_list,                  # list of crease inputs (may mix topologies)
+    duration=8.0,
+    fold_duration=3.0,
+    trajectory=(1.0, 0.0, 0.0),
+    n_workers=None,                # None = os.cpu_count()
+    *,
+    vibrate=True,
+    amp_x=VIB_AMP_X, amp_z=VIB_AMP_Z, freq_hz=VIB_FREQ,
+) -> np.ndarray                   # shape (len(creases_list),)
+```
+
+- Compiles candidates concurrently, groups them by MuJoCo model signature `(nstate, nu, nv, nsensordata)`, and dispatches each group to the C++ `mujoco.rollout.rollout` thread pool.
+- `rollout` always materializes a full per-step state history. The batch therefore splits large groups into chunks bounded by a 128 MB temporary-state budget and keeps only each chunk's final state; scores are identical to the unchunked path.
+- Controls for the entire rollout are precomputed, so no Python callback runs while stepping.
+- Invalid or numerically unstable candidates receive `-np.inf`; they never abort the batch.
+- Use this directly from GA/ES loops; it avoids per-individual Python simulation loops and process pickling.
 
 ## `evaluate_population(...)`
 
@@ -55,15 +76,14 @@ evaluate_population(
     fold_duration=3.0,
     vibrate=True,
     amp_x=VIB_AMP_X, amp_z=VIB_AMP_Z, freq_hz=VIB_FREQ,
-    workers=1,                     # 1 = sequential; >1 = process pool
+    workers=1,                     # worker threads passed to evaluate_batch
     error_policy="raise",          # "raise" | "nan"
 ) -> list[float]                   # same order as `individuals`
 ```
 
-- `workers=1` (or `None`): sequential loop in the current process.
-- `workers>1`: `ProcessPoolExecutor` with `max_workers = min(workers, len(individuals))`; each individual is submitted as a full `evaluate_individual` run in a worker process. **Each individual costs one full simulation**, so wall time ≈ `ceil(N / workers) × duration/timestep` steps.
-- `error_policy="raise"`: a failing individual raises `RuntimeError("individual {i} failed during evaluation: ...")` (wrapping the original error). `error_policy="nan"`: the slot becomes `float("nan")` and evaluation continues.
-- Results preserve input order in both modes.
+- The legacy signature is preserved, but scoring now delegates to `evaluate_batch`. `workers` is the number of C++ rollout worker threads (`None`/`<=1` means one); it no longer starts Python processes.
+- `error_policy="raise"`: a failing individual raises `RuntimeError("individual {i} failed during evaluation: ...")` including the original reason. `error_policy="nan"`: the slot becomes `float("nan")` and evaluation continues.
+- Results preserve input order.
 
 ## Typical GA-style loop
 
@@ -95,7 +115,8 @@ print(f"best: {best_score:.6f} m")
 
 - Keep `duration` small while iterating (e.g. 0.5–1.0 s as in `examples/01_evaluate_reference.py`); scale up for final numbers. Cost is linear in `duration` (1 ms timestep).
 - Disable vibration (`vibrate=False`) when you want a deterministic, purely fold-driven score; vibration adds the dynamic "shake" effect shown in the README videos.
-- Use `workers` ≈ number of physical CPU cores for `evaluate_population`; the pool pickles crease inputs, so plain lists/dicts/JSON paths are the safest individual representations.
+- Use `workers` ≈ number of physical CPU cores. The batch path uses C++ threads inside `mujoco.rollout`, so crease inputs are never pickled; plain lists/dicts/JSON paths all work.
+- Prefer `evaluate_batch` for GA/ES loops: mixed topologies are grouped automatically, and invalid candidates return `-np.inf` instead of aborting a generation.
 - Compare runs with the same `duration`, `fold_duration`, `trajectory`, and vibration settings — the score is only meaningful relative to identical settings.
 
 ## See also

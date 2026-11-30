@@ -14,10 +14,10 @@
 | `constants.py` | All physical/solver constants in one place | `S`, `THICK`, `PAPER_MASS`, `M`, `V`, `MAX_FOLD`, `KP`, `KV`, `VIB_*`, `EQ_*`, `STRETCH_*`, … (full table in [API_REFERENCE.md](API_REFERENCE.md)) |
 | `types.py` | Domain dataclasses | `Crease`, `Pattern`, `SimulationResult` |
 | `geometry.py` | Crease graph → validated face graph (Shapely): polygonize, sliver/tiling/connectivity checks, spanning tree, loop-edge detection | `build_pattern` |
-| `model.py` | Validated `Pattern` → MJCF XML string (bodies, hinges, stretch joints, equality connects, actuators, vibrating table) | `generate_xml` |
+| `model.py` | Validated `Pattern` → MuJoCo model. `compile_model` builds directly via `MjSpec` for the batch path; `generate_xml` keeps the legacy MJCF string API | `compile_model`, `generate_xml` |
 | `dynamics.py` | Simulation execution: step loop, actuator ramp, table vibration, centroid tracking | `run_simulation`, `drive_table`, `paper_centroid` |
 | `serialization.py` | Crease input normalization + JSON I/O, validated against the packaged JSON Schema | `normalize_creases`, `load_creases_from_json`, `save_creases_to_json`, `CREASE_SCHEMA` |
-| `evaluation.py` | Fitness API: forward displacement, single & population scoring (sequential or process pool) | `compute_forward_displacement`, `evaluate_individual`, `evaluate_population` |
+| `evaluation.py` | Fitness API: forward displacement, single scoring, and C++ thread-pool batch scoring | `compute_forward_displacement`, `evaluate_individual`, `evaluate_batch`, `evaluate_population` |
 | `patterns.py` | Reusable reference crease patterns + default loader reading the packaged JSON (embedded pattern as defensive fallback) | `load_default_creases`, `reference_miura_legacy_creases`, `reference_miura_render_creases`, `DEFAULT_PATTERN_JSON` |
 | `plotting.py` | Reference-style crease-pattern plot (Mountain/Valley colors, angle labels, face indices, loop-edge markers) | `plot_pattern` |
 | `simulation.py` | Backward-compatible facade re-exporting the core API + constants | `from origami_engine.simulation import ...` keeps old code working |
@@ -58,6 +58,8 @@
                  │  render_individual.py      │  or MP4 video + render_report.json
                  └────────────────────────────┘
 ```
+
+For batch fitness, `evaluate_batch` bypasses XML entirely: `build_pattern` → `compile_model` → one precomputed `(n_steps, nu)` control matrix per candidate → models grouped by size signature → one `mujoco.rollout.rollout` thread-pool call per group. Only initial and final states are used for scoring, and invalid candidates return `-np.inf`.
 
 ## Design decisions
 

@@ -71,6 +71,10 @@ The packaged JSON Schema (dict) loaded from `origami_engine/schemas/crease_patte
 
 ## Model generation (`origami_engine.model`)
 
+### `compile_model(pat) -> mujoco.MjModel`
+
+Build a validated `Pattern` directly into a `MjModel` through `mujoco.MjSpec` (no XML string round-trip). The model matches `generate_xml` structurally and additionally has two native position servos (`table_x`, `table_z`) so the support-table motion can be supplied by an open-loop control matrix inside `mujoco.rollout`. Requires MuJoCo. This is the fast path used by `evaluate_batch` and `evaluate_individual`.
+
 ### `generate_xml(pat, creases, name="origami_free", coll_thick=None) -> tuple[str, dict]`
 
 Build the MJCF XML string for a validated `Pattern` (see [SIMULATION.md](SIMULATION.md) for the full structure). Parameters: `pat` — `Pattern` from `build_pattern`; `creases` — normalized creases (target angles are looked up by edge index); `name` — model name attribute; `coll_thick` — `None` for single-geom mode, or a thickness value enabling separate visual/collision geoms. Returns `(xml, info)` where `info = {"hinges": [{"name", "face", "edge", "target"}...], "targets": np.ndarray, "n_faces", "n_hinges", "n_loops"}`. Requires MuJoCo (raises `RuntimeError` via `require_mujoco` otherwise).
@@ -97,11 +101,15 @@ Mean XY of `data.geom_xpos` over all geoms whose body is not `table`. Raises `Va
 
 ### `evaluate_individual(creases, duration=8.0, trajectory=(1.0, 0.0, 0.0), fold_duration=3.0, vibrate=True, amp_x=VIB_AMP_X, amp_z=VIB_AMP_Z, freq_hz=VIB_FREQ, return_details=False) -> float | dict`
 
-Run one simulation and return its forward displacement. With `return_details=True` returns a dict: `displacement`, `initial_centroid`, `final_centroid`, `duration`, `trajectory`, `n_faces`, `n_loops`.
+Run one simulation and return its forward displacement. With `return_details=True` returns a dict: `displacement`, `initial_centroid`, `final_centroid`, `duration`, `trajectory`, `n_faces`, `n_loops`. Uses the compiled model + precomputed control matrix, so it matches `evaluate_batch` exactly.
+
+### `evaluate_batch(creases_list, duration=8.0, fold_duration=3.0, trajectory=(1.0, 0.0, 0.0), n_workers=None, *, vibrate=True, amp_x=VIB_AMP_X, amp_z=VIB_AMP_Z, freq_hz=VIB_FREQ) -> np.ndarray`
+
+Batch-score a list of crease inputs (topologies may be mixed). Models are compiled concurrently, grouped by MuJoCo size signature, and evaluated by C++ `mujoco.rollout.rollout` thread-pool calls; large groups are chunked to bound temporary state-history memory. `n_workers=None` uses `os.cpu_count()`. Invalid/unstable candidates get `-np.inf`; the batch never aborts. Returns an array in input order.
 
 ### `evaluate_population(individuals, duration=8.0, trajectory=(1.0, 0.0, 0.0), fold_duration=3.0, vibrate=True, amp_x=VIB_AMP_X, amp_z=VIB_AMP_Z, freq_hz=VIB_FREQ, workers=1, error_policy="raise") -> list[float]`
 
-Score a list of crease inputs. `workers=1` → sequential; `workers>1` → `ProcessPoolExecutor` (`max_workers = min(workers, len(individuals))`). `error_policy="raise"` wraps failures in `RuntimeError("individual {i} failed ...")`; `"nan"` yields `float("nan")` for failed slots. Order preserved.
+Backward-compatible population scorer. Delegates to `evaluate_batch`; `workers` is the number of rollout threads. `error_policy="raise"` raises `RuntimeError("individual {i} failed ...")` with the original reason; `"nan"` yields `float("nan")` for failed slots. Order preserved.
 
 ## Visualization (`origami_engine.plotting`)
 
@@ -136,6 +144,7 @@ All re-exported from the package root and from `origami_engine.simulation`:
 | `FORCE_MAX` | `2.0` | Actuator force limit |
 | `MU_PAPER` / `MU_TABLE` | `0.3` / `0.5` | Friction coefficients |
 | `VIB_FREQ` / `VIB_AMP_X` / `VIB_AMP_Z` | `75.0` / `0.0` / `0.0013` | Table vibration defaults |
+| `TABLE_SERVO_KP` / `TABLE_SERVO_KV` | `4e8` / `1.26e6` | Critically damped table position servos used by the batch path |
 | `EQ_SOLREF` / `EQ_SOLIMP` | `"0.005 1"` / `"0.95 0.99 0.001"` | Equality constraint solver params |
 | `STRETCH_K` / `STRETCH_DAMP` / `STRETCH_MAX` | `5e4` / `50` / `1e-4` | Edge stretch spring params |
 | `K_PANEL` / `D_PANEL` | `1e5` / `50` | Panel stiffness/damping |

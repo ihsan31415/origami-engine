@@ -1,4 +1,4 @@
-"""Score a small population of crease patterns, sequentially or in parallel."""
+"""Score a small population of crease patterns with the batch evaluator."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ def main():
         population,
         duration=0.5,
         trajectory=(1.0, 0.0, 0.0),
-        workers=1,  # set >1 to use a process pool
+        workers=4,  # number of C++ rollout worker threads
         error_policy="nan",
     )
     for i, score in enumerate(scores):

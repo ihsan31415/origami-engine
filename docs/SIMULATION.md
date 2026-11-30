@@ -119,7 +119,7 @@ Output paths are resolved against the **current working directory** (`OUTPUT_VID
 ## Performance notes
 
 - Cost scales with `duration / timestep` (8 s ⇒ 8000 `mj_step` calls) and with the number of faces (each face = one body + meshes).
-- `evaluate_population(..., workers=N)` parallelizes whole simulations across processes — see [EVALUATION.md](EVALUATION.md).
+- `evaluate_batch(...)` / `evaluate_population(..., workers=N)` use the C++ `mujoco.rollout` thread pool and precomputed control matrices — see [EVALUATION.md](EVALUATION.md).
 - For batch research workloads, the MJX (JAX) backend of MuJoCo is the natural next step; the XML emitted here is directly consumable by `mujoco.mjx`.
 
 ## See also
