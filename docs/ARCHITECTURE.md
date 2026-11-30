@@ -1,6 +1,6 @@
 # Architecture
 
-> **Documentation map:** [README](../README.md) · [Getting Started](GETTING_STARTED.md) · [Tutorials](TUTORIALS.md) · [Crease Format](CREASE_FORMAT.md) · [Simulation](SIMULATION.md) · [Evaluation](EVALUATION.md) · [API Reference](API_REFERENCE.md) · **Architecture** · [Troubleshooting](TROUBLESHOOTING.md) · [Glossary](GLOSSARY.md) · [Contributing](CONTRIBUTING.md)
+> **Documentation map:** [README](../README.md) · [Getting Started](GETTING_STARTED.md) · [Tutorials](TUTORIALS.md) · [Crease Format](CREASE_FORMAT.md) · [Simulation](SIMULATION.md) · [Evaluation](EVALUATION.md) · [Populations](POPULATION_INITIALIZATION.md) · [API Reference](API_REFERENCE.md) · **Architecture** · [Troubleshooting](TROUBLESHOOTING.md) · [Glossary](GLOSSARY.md) · [Contributing](CONTRIBUTING.md)
 
 ## Overview
 
@@ -18,8 +18,9 @@
 | `dynamics.py` | Simulation execution: step loop, actuator ramp, table vibration, centroid tracking | `run_simulation`, `drive_table`, `paper_centroid` |
 | `serialization.py` | Crease input normalization + JSON I/O, validated against the packaged JSON Schema | `normalize_creases`, `load_creases_from_json`, `save_creases_to_json`, `CREASE_SCHEMA` |
 | `evaluation.py` | Fitness API: forward displacement, single scoring, and C++ thread-pool batch scoring | `compute_forward_displacement`, `evaluate_individual`, `evaluate_batch`, `evaluate_population` |
+| `initialization.py` | Optimizer starting populations: multi-seed loading/validation, topology completion (exact union / dominant projection) so differing topologies never raise, shortest-path interpolation, deterministic distribution + per-individual provenance | `SeedPattern`, `load_seed`, `load_seeds`, `check_compatible`, `complete_topology`, `wrap_fold_angle`, `interpolate_fold_angle`, `edit_interpolate`, `interpolate_seeds`, `initialize_population`, `InitialPopulation`, `SeedError`, `IncompatibleSeedsError` |
 | `patterns.py` | Reusable reference crease patterns + default loader reading the packaged JSON (embedded pattern as defensive fallback) | `load_default_creases`, `reference_miura_legacy_creases`, `reference_miura_render_creases`, `DEFAULT_PATTERN_JSON` |
-| `plotting.py` | Reference-style crease-pattern plot (Mountain/Valley colors, angle labels, face indices, loop-edge markers) | `plot_pattern` |
+| `plotting.py` | Reference-style crease-pattern plot (Mountain/Valley colors, angle labels, face indices, loop-edge markers); `plot_creases` draws onto a supplied axis for grids | `plot_pattern`, `plot_creases` |
 | `simulation.py` | Backward-compatible facade re-exporting the core API + constants | `from origami_engine.simulation import ...` keeps old code working |
 | `render_individual.py` | Render a pattern to MP4/GIF + JSON report; also the `origami-render` CLI | `trace_simulation`, `export_video`, `main` |
 | `example.py` | Minimal evaluation demo (`make example`) | — |
@@ -28,6 +29,13 @@
 ## Data flow
 
 ```
+                 ┌────────────────────────────────────────────────────────────┐
+ seed JSONs      │  initialize_population()  ── load_seeds → complete_topology     │
+ (several files) │  (graft differing topologies: exact union / dominant projection) │
+                 │  → per-segment shortest-path interpolation → list[Crease]  │
+                 │  + provenance (origin, seed_a/seed_b, t, segment)          │
+                 └───────────────┬────────────────────────────────────────────┘
+                                 ▼  feeds evaluate_batch alongside random genomes
                  ┌────────────────────────────────────────────────────────────┐
  crease input    │  Crease list · dict list · JSON path                       │
  (CREASE_FORMAT) │  normalize_creases()  ── schema-validated JSON load        │
@@ -88,7 +96,7 @@ For batch fitness, `evaluate_batch` bypasses XML entirely: `build_pattern` → `
 │   ├── crease_patterns/reference_miura_4x4.json   # shipped as package data
 │   ├── evaluation.py          # fitness APIs
 │   ├── patterns.py            # reference crease patterns
-│   ├── plotting.py            # plot_pattern
+│   ├── plotting.py            # plot_pattern, plot_creases
 │   ├── simulation.py          # backward-compatible facade
 │   ├── render_individual.py   # video renderer + origami-render CLI
 │   └── example.py             # minimal demo

@@ -28,6 +28,119 @@ from .constants import S
 from .types import Crease, Pattern
 
 
+def plot_creases(
+    creases: list[Crease],
+    ax: plt.Axes | None = None,
+    *,
+    pat: Pattern | None = None,
+    title: str | None = None,
+    show_angles: bool = False,
+    show_face_numbers: bool = False,
+    show_loop_edges: bool = False,
+    fix_axes: bool = False,
+    legend: bool = False,
+) -> plt.Axes:
+    """Draw a crease pattern onto a matplotlib axes.
+
+    Unlike :func:`plot_pattern`, which creates its own figure and calls
+    ``plt.show()``, this helper draws onto an existing ``ax`` so several
+    patterns can be arranged in one grid (e.g. every individual of a
+    population). With ``ax=None`` a new figure is created and returned.
+
+    The style matches the reference plot: the sheet is a light grey square,
+    mountain folds are crimson dashed, valley folds are royal blue dash-dot.
+
+    Parameters
+    ----------
+    creases:
+        Creases to draw.
+    ax:
+        Target axes. A new figure is created when omitted.
+    pat:
+        Optional validated :class:`~origami_engine.types.Pattern`. Enables the
+        face-number and loop-edge overlays when their flags are set.
+    title:
+        Title for the axes. Defaults to ``"{N} creases"``.
+    show_angles:
+        Label each crease with its fold angle in degrees at its midpoint.
+    show_face_numbers:
+        Write each face index at the face's representative point (needs *pat*).
+    show_loop_edges:
+        Mark loop-edge midpoints with a black ``x`` (needs *pat*).
+    fix_axes:
+        Apply the reference limits ``[-0.05S, 1.05S]``, equal aspect and hide
+        the axis frame. Useful for equal-sized grid cells.
+    legend:
+        Add the Mountain / Valley legend below the axes.
+
+    Returns
+    -------
+    matplotlib.axes.Axes
+        The axes that were drawn on.
+    """
+    if ax is None:
+        _fig, ax = plt.subplots(figsize=(6, 6))
+
+    ax.add_patch(Rectangle((0, 0), S, S, fc="#f4f4f4", ec="k", lw=2))
+
+    for c in creases:
+        valley = c.angle > 0
+        ax.plot(
+            [c.p1[0], c.p2[0]],
+            [c.p1[1], c.p2[1]],
+            color="royalblue" if valley else "crimson",
+            ls="-." if valley else "--",
+            lw=2.5,
+        )
+        if show_angles:
+            m = ((c.p1[0] + c.p2[0]) / 2, (c.p1[1] + c.p2[1]) / 2)
+            ax.text(
+                m[0],
+                m[1],
+                f"{np.degrees(abs(c.angle)):.0f}°",
+                fontsize=8,
+                ha="center",
+                bbox={"fc": "white", "ec": "none", "alpha": 0.7, "pad": 1},
+            )
+
+    if pat is not None and pat.valid:
+        faces = pat.faces or []
+        edges = pat.edges or []
+        if show_face_numbers:
+            for i, f in enumerate(faces):
+                p = f.representative_point()
+                ax.text(p.x, p.y, str(i), color="gray", ha="center", fontsize=9)
+        if show_loop_edges:
+            for k in pat.loop_edges or []:
+                e = edges[k]
+                ax.plot(
+                    (e["p"][0] + e["q"][0]) / 2,
+                    (e["p"][1] + e["q"][1]) / 2,
+                    "kx",
+                    ms=9,
+                )
+
+    if legend:
+        ax.legend(
+            handles=[
+                Line2D([], [], color="crimson", ls="--", label="Mountain"),
+                Line2D([], [], color="royalblue", ls="-.", label="Valley"),
+            ],
+            loc="lower center",
+            ncol=2,
+            bbox_to_anchor=(0.5, -0.12),
+        )
+
+    if fix_axes:
+        ax.set_xlim(-0.05 * S, 1.05 * S)
+        ax.set_ylim(-0.05 * S, 1.05 * S)
+        ax.set_aspect("equal")
+        ax.axis("off")
+
+    ax.set_title(title if title is not None else f"{len(creases)} creases", fontsize=10)
+    return ax
+
+
 def plot_pattern(creases: list[Crease], pat: Pattern | None = None) -> None:
     """Plot a crease pattern.
 
@@ -64,59 +177,23 @@ def plot_pattern(creases: list[Crease], pat: Pattern | None = None) -> None:
     - Title → ``"{N} creases | {M} faces | {K} loop edges (x)"`` when *pat*
       is valid, otherwise ``"{N} creases [ | INVALID: reason]"``
     """
-    _fig, ax = plt.subplots(figsize=(6, 6))
-    ax.add_patch(Rectangle((0, 0), S, S, fc="#f4f4f4", ec="k", lw=2))
-
-    for c in creases:
-        valley = c.angle > 0
-        ax.plot(
-            [c.p1[0], c.p2[0]],
-            [c.p1[1], c.p2[1]],
-            color="royalblue" if valley else "crimson",
-            ls="-." if valley else "--",
-            lw=2.5,
-        )
-        m = ((c.p1[0] + c.p2[0]) / 2, (c.p1[1] + c.p2[1]) / 2)
-        ax.text(
-            m[0],
-            m[1],
-            f"{np.degrees(abs(c.angle)):.0f}°",
-            fontsize=8,
-            ha="center",
-            bbox={"fc": "white", "ec": "none", "alpha": 0.7, "pad": 1},
-        )
-
     title = f"{len(creases)} creases"
     if pat is not None and pat.valid:
-        faces = pat.faces or []
-        edges = pat.edges or []
-        loop_edges = pat.loop_edges or []
-        for i, f in enumerate(faces):
-            p = f.representative_point()
-            ax.text(p.x, p.y, str(i), color="gray", ha="center", fontsize=9)
-        for k in loop_edges:
-            e = edges[k]
-            ax.plot(
-                (e["p"][0] + e["q"][0]) / 2,
-                (e["p"][1] + e["q"][1]) / 2,
-                "kx",
-                ms=9,
-            )
-        title += f" | {len(faces)} faces | {len(loop_edges)} loop edges (x)"
+        title += f" | {len(pat.faces or [])} faces | {len(pat.loop_edges or [])} loop edges (x)"
     elif pat is not None:
         title += f" | INVALID: {pat.reason}"
 
-    ax.legend(
-        handles=[
-            Line2D([], [], color="crimson", ls="--", label="Mountain"),
-            Line2D([], [], color="royalblue", ls="-.", label="Valley"),
-        ],
-        loc="lower center",
-        ncol=2,
-        bbox_to_anchor=(0.5, -0.12),
+    _fig, ax = plt.subplots(figsize=(6, 6))
+    plot_creases(
+        creases,
+        ax,
+        pat=pat,
+        title=title,
+        show_angles=True,
+        show_face_numbers=True,
+        show_loop_edges=True,
+        fix_axes=True,
+        legend=True,
     )
-    ax.set_xlim(-0.05 * S, 1.05 * S)
-    ax.set_ylim(-0.05 * S, 1.05 * S)
-    ax.set_aspect("equal")
-    ax.set_title(title, fontsize=10)
+    ax.axis("on")  # plot_pattern shows the axes frame and ticks
     plt.show()

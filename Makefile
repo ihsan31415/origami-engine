@@ -28,7 +28,7 @@ render: ## Render the reference pattern to individual_simulation.mp4
 	$(PY) origami_engine/render_individual.py
 
 examples: ## Run all example scripts
-	@for f in examples/0*.py; do echo "== $$f"; $(PY) "$$f"; done
+	@for f in examples/0*.py; do echo "== $$f"; $(PY) "$$f" || exit 1; done
 
 lint: ## Run ruff lint + format check
 	$(PY) -m ruff check .

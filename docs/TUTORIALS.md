@@ -1,6 +1,6 @@
 # Tutorials
 
-> **Documentation map:** [README](../README.md) · [Getting Started](GETTING_STARTED.md) · **Tutorials** · [Crease Format](CREASE_FORMAT.md) · [Simulation](SIMULATION.md) · [Evaluation](EVALUATION.md) · [API Reference](API_REFERENCE.md) · [Architecture](ARCHITECTURE.md) · [Troubleshooting](TROUBLESHOOTING.md) · [Glossary](GLOSSARY.md) · [Contributing](CONTRIBUTING.md)
+> **Documentation map:** [README](../README.md) · [Getting Started](GETTING_STARTED.md) · **Tutorials** · [Crease Format](CREASE_FORMAT.md) · [Simulation](SIMULATION.md) · [Evaluation](EVALUATION.md) · [Populations](POPULATION_INITIALIZATION.md) · [API Reference](API_REFERENCE.md) · [Architecture](ARCHITECTURE.md) · [Troubleshooting](TROUBLESHOOTING.md) · [Glossary](GLOSSARY.md) · [Contributing](CONTRIBUTING.md)
 
 Step-by-step recipes that build on each other. Every snippet assumes the package is installed (see [GETTING_STARTED.md](GETTING_STARTED.md)) and starts with:
 
@@ -134,6 +134,29 @@ Results keep the input order. `evaluate_batch(...)` exposes the same batch path 
 
 Runnable version: `python examples/04_evaluate_population.py`.
 
+### Where do the individuals come from?
+
+For a genetic algorithm the start population matters. Instead of random genomes you can
+interpolate between several seed crease JSON files:
+
+```python
+from origami_engine import evaluate_batch, initialize_population, load_seeds
+
+seeds = load_seeds(["seed_a.json", "seed_b.json", "seed_c.json"])
+result = initialize_population(seeds, population_size=13)
+
+print(result.summary())  # counts, per-segment split, unique patterns
+print(result.provenance[5])  # {'individual_id': 5, 'origin': 'interpolated', ...}
+
+scores = evaluate_batch(result.population, duration=4.0)
+```
+
+Seeds must share crease topology (same count, same endpoint segments — order may differ);
+fold angles interpolate along the shortest path on the 2π circle, so `+170° → −170°` moves 20°,
+not 340°. Random initialization stays available and composes freely: append your own genomes to
+`result.population` before scoring. See [POPULATION_INITIALIZATION.md](POPULATION_INITIALIZATION.md)
+and `python examples/06_seed_interpolation.py`.
+
 ## Tutorial 7 — Plot a pattern and save the figure
 
 ```python
@@ -151,7 +174,20 @@ plt.gcf().savefig("my_pattern.png", dpi=150, bbox_inches="tight")
 
 Style: Mountain = crimson dashed, Valley = royalblue dash-dot, each crease labelled with its fold angle in degrees, face indices in gray, loop edges marked with a black `x`. The repo ships a pre-rendered version at `docs/crease_pattern_plot.png`.
 
-Runnable version: `python examples/05_plot_pattern.py`.
+`plot_pattern` always opens its own figure. To arrange several patterns in one grid (for example
+every individual of a population), draw onto axes you own with `plot_creases`:
+
+```python
+from origami_engine import plot_creases
+
+fig, axes = plt.subplots(1, 3, figsize=(11, 4))
+for ax, creases in zip(axes, population[:3]):
+    plot_creases(creases, ax, pat=build_pattern(creases), show_angles=True, fix_axes=True)
+fig.savefig("population.png", dpi=150, bbox_inches="tight")
+```
+
+Runnable version: `python examples/05_plot_pattern.py`; a population grid is in
+`notebooks/inspect_population_interpolation.ipynb` (step 6).
 
 ## Tutorial 8 — Render a folding video
 

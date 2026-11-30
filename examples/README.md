@@ -22,6 +22,7 @@ make examples
 | [`03_inspect_pattern.py`](03_inspect_pattern.py) | Reconstruct and inspect the face graph without simulating (no MuJoCo needed for `build_pattern`) | `build_pattern`, `load_default_creases` / `DEFAULT_PATTERN_JSON` | Prints validity, face/hinge/loop-edge counts, root face, tree depth |
 | [`04_evaluate_population.py`](04_evaluate_population.py) | Score a population with the C++ rollout thread pool | `evaluate_population` (`workers`, `error_policy`) | Prints one score per individual |
 | [`05_plot_pattern.py`](05_plot_pattern.py) | Plot the default pattern headlessly (Agg backend) and save a PNG next to the script | `plot_pattern`, `build_pattern`, `load_default_creases` | Writes `examples/05_plot_pattern.png` (gitignored) |
+| [`06_seed_interpolation.py`](06_seed_interpolation.py) | Seed an optimizer population by interpolating between four crease JSON files, print provenance, append random genomes, then score the mixed population | `load_seeds`, `initialize_population`, `evaluate_batch` | Prints the per-individual provenance table and a short-horizon score |
 
 ## How each maps to the tutorials
 
@@ -32,6 +33,7 @@ make examples
 | 03 | Tutorial 1 — inspect a pattern | [CREASE_FORMAT.md](../docs/CREASE_FORMAT.md) |
 | 04 | Tutorial 6 — population evaluation | [EVALUATION.md](../docs/EVALUATION.md) |
 | 05 | Tutorial 7 — plot & save PNG | [SIMULATION.md](../docs/SIMULATION.md) (rendering) |
+| 06 | Tutorial 6 — population evaluation (seed-interpolated start) | [POPULATION_INITIALIZATION.md](../docs/POPULATION_INITIALIZATION.md) |
 
 ## Notebooks
 
@@ -47,6 +49,11 @@ re-run headlessly with `python -m nbconvert --to notebook --execute --inplace <p
 
 Each notebook follows seven steps: configuration, reference pattern, genotype decoder, batch
 fitness via `evaluate_batch`, optimizer init, evolution loop, and best-result/convergence plots.
+
+`notebooks/inspect_population_interpolation.ipynb` is separate: it runs the real
+`initialize_population` pipeline on the seed files in `notebooks/data/` and plots every seed and
+every generated individual with `plot_creases` — see
+[POPULATION_INITIALIZATION.md](../docs/POPULATION_INITIALIZATION.md).
 
 ## Related entry points
 

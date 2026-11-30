@@ -7,12 +7,18 @@ Run from the repository root:
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import matplotlib
 
 matplotlib.use("Agg")
 from matplotlib import pyplot as plt
+
+# Allow running from a source checkout without installing the package first.
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 from origami_engine import build_pattern, load_default_creases, plot_pattern
 

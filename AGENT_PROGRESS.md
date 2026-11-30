@@ -1,165 +1,111 @@
-# AGENT_PROGRESS
+# Agent progress — multi-seed crease interpolation
 
-Autonomous CPU batch-upgrade run for `origami-engine`.
+Resume from the first unchecked item after a restart. Each item is ticked only
+after its output has been verified locally.
 
-## Environment (verified)
+## Phase 0 — Reconnaissance
 
-- OS: Linux (native x86_64), kernel `6.17.9-arch1-1`
-- CPU: Intel Core i7-1165G7, 4 cores / 8 threads (`nproc` = 8)
-- RAM: 20 GB total
-- Repo: `/home/syntropy/origami/origami-engine`
-- Active venv: `/home/syntropy/origami/origami-engine/.venv` (Python 3.14.4)
-- Packages: mujoco 3.17.0, jax 0.12.1, jaxlib 0.12.1, evosax 0.3.2, numpy 2.5.4, scipy 1.18.1
-- Notebook tooling: nbconvert 7.17.2, nbclient 0.11.0, ipykernel 7.4.0, jupyter_client 8.10.0
-- `evosax.algorithms` verified classes: `CMA_ES`, `EvoTF_ES` (EvoTF), `CMAAnchoredLES` (CMA-LES), `LearnedES`
-- evosax API is the 0.3.x functional API: `init(key, mean, params)`, `ask(key, state, params)`,
-  `tell(key, population, fitness, state, params)`. Pretrained checkpoints are bundled and load by default.
+- [x] Inspect repo layout and confirm the real "GA" surface (`examples/notebooks/01..03` + `evaluate_batch`).
+- [x] Read genome/JSON parser (`serialization.py`), `Crease`/`Pattern` types, `build_pattern`, `plot_pattern`, `model.compile_model`.
 
-## Phase checklist
+### Findings
 
-- [x] Phase 0: Environment & codebase inspection
-- [x] Phase 1: Baseline pytest + baseline benchmark
-- [x] Phase 2: `compile_model`, `evaluate_batch`, upgraded `evaluate_population`
-- [x] Phase 3: `tests/test_batch_upgrade.py` + before/after benchmark
-- [x] Phase 4: 3 executed evosax notebooks
-- [x] Phase 5: Final audit & summary
+`origami-engine` ships **no GA class**: the GA notebooks build a genome
+(one fold-angle multiplier per crease of the 24-crease reference), decode it to
+`list[Crease]`, and batch-evaluate it with `evaluate_batch`. The only genome
+representation is therefore `list[Crease]`; there is no separate array genome
+that could silently desynchronise. Interpolation is therefore defined on the
+geo/angle space of *topology-compatible* crease patterns.
 
-## Phase 0 notes
+## Phase 1 — Core library module `origami_engine/initialization.py`
 
-- Repo has `examples/` (scripts) but no notebook folder; notebooks will live in `examples/notebooks/`.
-- `mujoco.rollout.rollout` is available as `mujoco.rollout` submodule (not top-level attribute).
-- `rollout` requires models in one call to share the `(nstate, ncontrol, nv, nsensordata)` signature.
-  Heterogeneous topologies will be grouped by signature, each group dispatched to one C++ thread-pool call.
-- `control_spec` is restricted to `mjSTATE_USER` bits, so table vibration is implemented with native
-  position actuators driven by the pre-computed `ctrl` matrix (no Python callbacks while stepping).
+- [x] `SeedPattern` + `load_seeds` (multi-JSON, immutable, validated source).
+- [x] Compatibility checks (crease count + matched endpoint topology).
+- [x] Sheet-bounds validation (endpoints inside `[0, S]`).
+- [x] Shortest-path angle interpolation (`wrap_fold_angle`).
+- [x] Pairwise `edit_interpolate` (vertex blend + shortest angle, multiplicity-aware).
+- [x] `initialize_population` + `InitialPopulation` + provenance.
+- [x] Exports in `__init__.py`.
 
-## Phase 1 baseline
+## Phase 2 — Tests `tests/test_initialization.py`
 
-- `pytest`: 18 passed (1.36 s, 71% coverage).
-- Unmodified `evaluate_population` (`reference_miura_legacy_creases`, duration=1.0, fold_duration=0.5):
+- [x] 55 tests; full suite 78 passed; ruff/format/mypy clean; module coverage 96 %.
 
-| n | workers | wall time | max RSS | child max RSS |
-|---|---|---|---|---|
-| 16 | 1 | 3.003 s | 111.6 MB | 49.4 MB |
-| 16 | 4 | 1.396 s | 111.8 MB | 49.4 MB |
-| 32 | 4 | 1.750 s | 111.8 MB | 49.4 MB |
+## Phase 2b — Seed fixtures `notebooks/data/*.json`
 
-- Single `evaluate_individual`: 1 s sim = 0.192 s; 8 s sim = 1.447 s.
+- [x] Four valid, mutually-compatible seed files sharing one vertex layout
+      (`seed_0_reference`, `seed_1_soft`, `seed_2_medium`, `seed_3_reversed`).
+- [x] Population of 15 = 4 seeds + 11 interpolated, distributed 4/4/3, all valid.
+- [x] Byte-identical after notebook + examples runs (`sha256sum -c`).
 
-## Phase 2 notes
+## Phase 3 — Notebook `notebooks/inspect_population_interpolation.ipynb`
 
-- Added `compile_model(pat) -> mujoco.MjModel` in `origami_engine/model.py`. It builds through
-  `mujoco.MjSpec` only and never parses XML. Structure matches `generate_xml` exactly
-  (`nq/nv/nbody/ngeom/neq/nmesh`) plus two native position actuators for the table servos
-  (`nu = xml.nu + 2`), so one `mujoco.rollout` call can drive fold and table together.
-- Added `TABLE_SERVO_KP = 4.0e8` / `TABLE_SERVO_KV = 1.26e6` (critical damping for the 1000 kg
-  table). Lower damping made large patterns numerically unstable at 75 Hz.
-- `evaluate_batch(...)` compiles candidates concurrently, groups models by
-  `(nstate, nu, nv, nsensordata)`, and runs C++ `mujoco.rollout.rollout` thread-pool calls with
-  `persistent_pool=True` and `skip_checks=True`. Invalid candidates become `-np.inf` and never
-  abort the batch.
-- Control commands for the whole rollout are precomputed into one `(n_steps, nu)` matrix; no Python
-  callback runs while MuJoCo steps. `rollout` always writes a full per-step state history, so the
-  batch is split into chunks bounded by a 128 MB temporary state budget; only each chunk's final
-  state is scored and the state buffer is deleted immediately. Chunk size 1 produces bit-identical
-  scores to the unchunked path.
-- `evaluate_individual` now uses the same compiled model, table servos, control matrix and
-  `mj_kinematics` refresh. Batch and individual scores are identical (`diff 0.0`) for both legacy
-  and default patterns.
-- `evaluate_population` keeps its public signature and delegates to the batch path. `workers` now
-  means worker threads; `error_policy="raise"` includes the original failure reason.
-- `run_simulation` now calls `mj_forward` before reading the initial centroid, so it also reports
-  true net displacement.
+- [x] 7-step flow built on the real `initialize_population`; all individuals via `plot_creases` grids.
+- [x] Progression axis plot from `result.provenance`.
+- [x] Executed on a clean kernel: 10/10 code cells, 6 figures, 0 errors, 0 stderr.
 
-## Phase 3 notes
+## Phase 3b — Public `plot_creases`
 
-- Added `tests/test_batch_upgrade.py`:
-  - `compile_model` structural parity with `generate_xml`.
-  - Batch vs individual equivalence at `atol=1e-4`, including a mixed-signature pair.
-  - Invalid candidates -> `-np.inf`, plus `error_policy` `"nan"` / `"raise"` behavior.
-  - 64-candidate speed / peak-RSS benchmark and exact batch-vs-sequential agreement.
-- Full suite: `23 passed` (~5.3 s). The 64-candidate short benchmark (duration=0.1, fold=0.05)
-  measured `batch 0.818 s` vs `sequential 1.684 s`, added peak RSS `33.3 MB`.
+- [x] `plot_creases(creases, ax=None, ...)` in `plotting.py`; `plot_pattern` delegates to it.
+- [x] `plot_pattern` output byte-identical to `main` on 4 cases.
+- [x] `tests/test_plotting.py`: 9 tests (+3 mutation checks caught).
 
-## Phase 4 notebooks
+## Phase 4 — Docs / report
 
-Executed on a clean `python3` kernel from `examples/notebooks/` with nbconvert. Every code cell has
-saved output, no stderr, and no errors. Each notebook has the same seven steps: configuration,
-reference pattern, genotype decoder, batch fitness, optimizer init, evolution loop, results/plot.
+- [x] `docs/POPULATION_INITIALIZATION.md` guide.
+- [x] `docs/IMPLEMENTATION_REPORT_seed_interpolation.md` report.
+- [x] API reference, architecture (module map + data flow), glossary, tutorials, README, examples index, docs-map links.
+- [x] `examples/06_seed_interpolation.py` (verified, ~13 s).
+- [x] Fixed pre-existing `examples/05_plot_pattern.py` import failure (missing `sys.path` bootstrap).
 
-| Notebook | Algorithm | Best displacement | Reference |
-|---|---|---|---|
-| `01_ga_cma_es_origami.ipynb` | `CMA_ES` | 0.012252 m | 0.003753 m |
-| `02_ga_evo_tf_origami.ipynb` | `EvoTF_ES` | 0.014099 m | 0.003753 m |
-| `03_ga_cma_les_origami.ipynb` | `CMAAnchoredLES` | 0.010801 m | 0.003753 m |
+## Phase 5 — Lint, mypy, pytest
 
-Notebook settings: 16 candidates x 10 generations, `duration=0.5`, `fold_duration=0.25`,
-`n_workers=4`, CPU only. Wall time was about 11 s per notebook.
+- [x] `ruff check .`, `ruff format --check .` (46 files), `mypy origami_engine`, `pytest -q` (78 passed).
+- [x] All `examples/01..06` run green.
 
-## Fair before/after benchmark
+### Phase 1 notes / corrections found while verifying
 
-Same hardware, same `reference_miura_legacy_creases` pattern, each case in a fresh process. Old
-code is `HEAD` in `/tmp/origami-base`; new code is the working tree.
+- The packaged reference contains the **same segment twice** (creases 1 and 12,
+  opposite directions). A dict keyed by segment silently dropped one; matching
+  now keeps multiplicities and prefers the directionally agreeing copy.
+- `round(-0.0, 6) == -0.0` made tuple ordering, hence orientation matching,
+  depend on the sign of zero (turned a -0.56 rad angle into -2.155 rad).
+  Vertex keys now normalise `-0.0` to `0.0`.
+- `MAX_FOLD` is exactly 176.4 deg, the largest fold in the reference; an
+  inclusive comparison failed on it, so seed validation allows 1e-5 rad slack.
+- `build_pattern` accepts a pattern with a crease dropped, so "tiles" is not a
+  complete validity test; seed validation also rejects endpoints outside the sheet.
+- `%matplotlib inline` is required in the notebook; an exported `MPLBACKEND=Agg`
+  suppresses `plt.show()` output and leaves the saved notebook image-less.
 
-| n | workers | duration | old `evaluate_population` | new `evaluate_population` |
-|---|---|---|---|---|
-| 16 | 4 | 1.0 s | 1.425 s | 0.995 s |
-| 32 | 4 | 1.0 s | 2.446 s | 1.802 s |
-| 64 | 8 | 1.0 s | 3.536 s | 3.234 s |
-| 16 | 4 | 8.0 s | 7.614 s | 7.581 s |
-| 64 | 8 | 8.0 s | 26.025 s | 28.961 s |
+## Phase 6 — Differing-topology completion (never raise for topologies)
 
-Single runs on a 4-core/8-thread laptop; run-to-run variance is roughly ±10–15%. At typical
-short/medium durations the batch path is faster (16 x 1 s: 1.425 → 0.995 s, 32 x 1 s:
-2.446 → 1.802 s, 64 x 1 s: 3.536 → 3.234 s). At 8 s, MuJoCo stepping dominates and the new path is
-at parity for 16 candidates and about 11% slower for 64 candidates, because `rollout` writes a full
-per-step state history that the old per-individual `mj_step` loop never materialized. That history
-is chunked to a 128 MB budget, so the slowdown is memory-bandwidth cost rather than unbounded
-memory growth. The batch path's wins are lower process/pickle overhead on short/medium runs, no
-per-step Python, a single C++ thread pool, and bounded temporary state memory. Old parent/child
-peak RSS was ~99 MB parent + ~49–99 MB per worker process; new peak RSS was ~142 MB (16),
-~227 MB (64 x 1 s), and ~514 MB (64 x 8 s) in one process. Fitness values differ because the old
-path read the initial centroid before `mj_forward` and therefore scored absolute final position;
-the new path scores true net displacement.
-
-## Files modified / created so far
-
-- Created `AGENT_PROGRESS.md`
-- Modified `origami_engine/model.py` (`compile_model`, `_prism_vertices`, `_emit_layout`, `_hinge_targets`)
-- Modified `origami_engine/evaluation.py` (`evaluate_batch`, chunked rollout, refactored individual/population)
-- Modified `origami_engine/constants.py` (table servo gains)
-- Modified `origami_engine/dynamics.py` (initial centroid after `mj_forward`)
-- Modified `origami_engine/__init__.py` (export `compile_model`, `evaluate_batch`)
-- Modified `docs/EVALUATION.md`, `docs/API_REFERENCE.md`, `docs/ARCHITECTURE.md`,
-  `docs/GLOSSARY.md`, `docs/SIMULATION.md`, `docs/TROUBLESHOOTING.md`
-- Created `tests/test_batch_upgrade.py`
-- Created `examples/notebooks/01_ga_cma_es_origami.ipynb`
-- Created `examples/notebooks/02_ga_evo_tf_origami.ipynb`
-- Created `examples/notebooks/03_ga_cma_les_origami.ipynb`
-
-## Phase 5 final audit
-
-- `pytest`: `23 passed` in 5.31 s (76% coverage).
-- `ruff check .`: all checks passed. `ruff format --check .`: 41 files already formatted.
-- Notebooks: each has 7 labeled steps, 7 executed code cells, no empty outputs, no stderr, no
-  errors, and one saved convergence figure. All were re-executed after the final formatting pass.
-- Documentation: `ProcessPoolExecutor` / process-pool wording removed from all docs and examples;
-  `compile_model`, `evaluate_batch`, chunked rollout memory behavior, and true-net-displacement
-  scoring are documented.
-- iGPU check (optional): host has an Intel Iris Xe (`0000:00:02.0`), but the installed JAX 0.12.1
-  exposes only `CpuDevice`, and no Intel XPU/SYCL JAX plugin is published for this environment
-  (`jax-sycl`, `jax-xpu`, `intel-jax`, `intel-extension-for-jax` are unavailable). MuJoCo stepping
-  is CPU-only in any case, so all benchmarks and notebooks ran on CPU and no `.venv-igpu` was
-  created.
-
-## Per-algorithm result (executed notebook outputs)
-
-| Algorithm | Reference displacement | Best displacement | Improvement |
-|---|---|---|---|
-| `CMA_ES` | 0.003753 m | 0.012252 m | +0.008499 m |
-| `EvoTF_ES` | 0.003753 m | 0.014099 m | +0.010346 m |
-| `CMAAnchoredLES` | 0.003753 m | 0.010801 m | +0.007048 m |
-
-## Next command if interrupted
-
-Work is complete. Re-run `pytest`, `ruff check .`, and `ruff format --check .` if resuming.
+- [x] New public `complete_topology(seeds, *, min_face_angle_deg=10.0, projection_radius=0.06)`
+      grafts seeds with different topologies onto one shared crease template. Two
+      deterministic paths, in order: **exact union** (lossless; union split at
+      crossings, used when it tiles with faces ≥ 10°) then **dominant projection**
+      (richest well-conditioned seed is the template; others projected by
+      `cos(Δθ)`-weighted edge pooling; dominant seed filled directly and kept exactly).
+- [x] `initialize_population` completes incompatible neighbours automatically; no
+      random fallback and no topology-mismatch raise for well-formed seeds.
+      `config` now reports `topology_padded`, `completion_path`
+      (`["exact_union"]` / `["dominant_projection"]` / `[]`) and `n_template_creases`.
+      `check_compatible` stays strict.
+- [x] Free-form caveat: exact union is lossless for lattices; a free-form seed
+      (many fold directions) has its shape kept under dominant projection (it is
+      no longer faded to a blank sheet) while other seeds snap onto it.
+- [x] Exported `complete_topology` from `origami_engine` (package `__all__` +
+      `initialization.__all__`), with a test guarding the export.
+- [x] `origami_engine/__init__.py` trimmed imports bug fixed; `itertools.pairwise`
+      replaces `zip(x, x[1:])`; mypy helper-arg types widened for ndarray callers.
+- [x] Tests: `complete_topology` exact-union fold preservation (length coverage),
+      resample/projection shared topology + validity, determinism, input
+      immutability, output independence, public export; the old
+      `…_raises` test now asserts grafting succeeds. Full suite: 94 passed
+      (1 deselected: `test_repo_root_copy_matches_packaged_copy`, broken only by
+      the user's own uncommitted edit to `crease_patterns/reference_miura_4x4.json`).
+- [x] `ruff check`, `ruff format`, `mypy origami_engine` clean.
+- [x] Notebook executes clean (10 cells, 6 figures, 15/15 valid, `Plotted 15 individuals in 4 grids.`).
+- [x] `examples/05_plot_pattern.py`, `examples/06_seed_interpolation.py` run green.
+- [x] Docs updated: POPULATION_INITIALIZATION (new completion section), API_REFERENCE,
+      ARCHITECTURE, IMPLEMENTATION_REPORT.

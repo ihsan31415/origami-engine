@@ -1,6 +1,6 @@
 # Troubleshooting
 
-> **Documentation map:** [README](../README.md) · [Getting Started](GETTING_STARTED.md) · [Tutorials](TUTORIALS.md) · [Crease Format](CREASE_FORMAT.md) · [Simulation](SIMULATION.md) · [Evaluation](EVALUATION.md) · [API Reference](API_REFERENCE.md) · [Architecture](ARCHITECTURE.md) · **Troubleshooting** · [Glossary](GLOSSARY.md) · [Contributing](CONTRIBUTING.md)
+> **Documentation map:** [README](../README.md) · [Getting Started](GETTING_STARTED.md) · [Tutorials](TUTORIALS.md) · [Crease Format](CREASE_FORMAT.md) · [Simulation](SIMULATION.md) · [Evaluation](EVALUATION.md) · [Populations](POPULATION_INITIALIZATION.md) · [API Reference](API_REFERENCE.md) · [Architecture](ARCHITECTURE.md) · **Troubleshooting** · [Glossary](GLOSSARY.md) · [Contributing](CONTRIBUTING.md)
 
 Common problems and their fixes, grouped by stage.
 
@@ -31,7 +31,7 @@ export MUJOCO_GL=egl       # GPU servers with EGL
 export MUJOCO_GL=disable   # skip rendering entirely (simulation still runs)
 ```
 
-`plot_pattern` uses Matplotlib; on headless machines use the Agg backend (`matplotlib.use("Agg")`) and save with `plt.gcf().savefig(...)` instead of relying on `plt.show()` (see [TUTORIALS.md](TUTORIALS.md), Tutorial 7).
+`plot_pattern` and `plot_creases` use Matplotlib; on headless machines use the Agg backend (`matplotlib.use("Agg")`) and save with `plt.gcf().savefig(...)` instead of relying on `plt.show()` (see [TUTORIALS.md](TUTORIALS.md), Tutorial 7).
 
 ## Invalid crease patterns
 

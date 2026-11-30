@@ -23,6 +23,19 @@ from .constants import (
 from .dynamics import drive_table, paper_centroid, run_simulation
 from .evaluation import compute_forward_displacement, evaluate_batch, evaluate_individual, evaluate_population
 from .geometry import build_pattern
+from .initialization import (
+    IncompatibleSeedsError,
+    InitialPopulation,
+    SeedError,
+    SeedPattern,
+    check_compatible,
+    complete_topology,
+    edit_interpolate,
+    initialize_population,
+    interpolate_seeds,
+    load_seed,
+    load_seeds,
+)
 from .model import compile_model, generate_xml
 from .patterns import (
     DEFAULT_PATTERN_JSON,
@@ -30,7 +43,7 @@ from .patterns import (
     reference_miura_legacy_creases,
     reference_miura_render_creases,
 )
-from .plotting import plot_pattern
+from .plotting import plot_creases, plot_pattern
 from .serialization import CREASE_SCHEMA, load_creases_from_json, normalize_creases, save_creases_to_json
 from .types import Crease, Pattern, SimulationResult
 
@@ -47,23 +60,35 @@ __all__ = [
     "VIB_FREQ",
     "Z0",
     "Crease",
+    "IncompatibleSeedsError",
+    "InitialPopulation",
     "M",
     "Pattern",
     "S",
+    "SeedError",
+    "SeedPattern",
     "SimulationResult",
     "V",
     "build_pattern",
+    "check_compatible",
     "compile_model",
+    "complete_topology",
     "compute_forward_displacement",
     "drive_table",
+    "edit_interpolate",
     "evaluate_batch",
     "evaluate_individual",
     "evaluate_population",
     "generate_xml",
+    "initialize_population",
+    "interpolate_seeds",
     "load_creases_from_json",
     "load_default_creases",
+    "load_seed",
+    "load_seeds",
     "normalize_creases",
     "paper_centroid",
+    "plot_creases",
     "plot_pattern",
     "reference_miura_legacy_creases",
     "reference_miura_render_creases",

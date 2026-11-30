@@ -140,6 +140,7 @@ For in-depth information, see the dedicated documentation files:
 - **[CREASE_FORMAT.md](docs/CREASE_FORMAT.md)** — crease semantics and the JSON input format (validated against the JSON Schema)
 - **[SIMULATION.md](docs/SIMULATION.md)** — MuJoCo XML model structure, the step loop, rendering, and the `origami-render` CLI
 - **[EVALUATION.md](docs/EVALUATION.md)** — fitness semantics and C++ thread-pool batch population evaluation
+- **[POPULATION_INITIALIZATION.md](docs/POPULATION_INITIALIZATION.md)** — building optimizer start populations by interpolating between several seed crease JSON files
 - **[TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)** — install, headless, pattern-validity, and simulation-stability issues
 - **[GLOSSARY.md](docs/GLOSSARY.md)** — domain terminology
 - **[CONTRIBUTING.md](docs/CONTRIBUTING.md)** — dev setup, checks, and the PR process
@@ -160,6 +161,7 @@ For in-depth information, see the dedicated documentation files:
 - `origami_engine/dynamics.py` — simulation loop, table vibration, centroids
 - `origami_engine/evaluation.py` — fitness APIs (`evaluate_individual`, `evaluate_batch`, `evaluate_population`)
 - `origami_engine/patterns.py` — reusable reference crease patterns
+- `origami_engine/initialization.py` — seed-interpolation population initialization (`initialize_population`, `load_seeds`)
 - `origami_engine/render_individual.py` — render to MP4/video report
 - `origami_engine/example.py` — minimal evaluation workflow
 
@@ -177,7 +179,9 @@ from origami_engine import (
     evaluate_batch,
     evaluate_individual,
     evaluate_population,
+    initialize_population,
     load_creases_from_json,
+    load_seeds,
     normalize_creases,
     reference_miura_legacy_creases,
     save_creases_to_json,

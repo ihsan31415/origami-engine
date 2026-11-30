@@ -1,6 +1,6 @@
 # API Reference
 
-> **Documentation map:** [README](../README.md) · [Getting Started](GETTING_STARTED.md) · [Tutorials](TUTORIALS.md) · [Crease Format](CREASE_FORMAT.md) · [Simulation](SIMULATION.md) · [Evaluation](EVALUATION.md) · **API Reference** · [Architecture](ARCHITECTURE.md) · [Troubleshooting](TROUBLESHOOTING.md) · [Glossary](GLOSSARY.md) · [Contributing](CONTRIBUTING.md)
+> **Documentation map:** [README](../README.md) · [Getting Started](GETTING_STARTED.md) · [Tutorials](TUTORIALS.md) · [Crease Format](CREASE_FORMAT.md) · [Simulation](SIMULATION.md) · [Evaluation](EVALUATION.md) · [Populations](POPULATION_INITIALIZATION.md) · **API Reference** · [Architecture](ARCHITECTURE.md) · [Troubleshooting](TROUBLESHOOTING.md) · [Glossary](GLOSSARY.md) · [Contributing](CONTRIBUTING.md)
 
 Complete reference for the public API of `origami_engine` (version `0.1.1`). All names below are importable from the package root:
 
@@ -111,7 +111,51 @@ Batch-score a list of crease inputs (topologies may be mixed). Models are compil
 
 Backward-compatible population scorer. Delegates to `evaluate_batch`; `workers` is the number of rollout threads. `error_policy="raise"` raises `RuntimeError("individual {i} failed ...")` with the original reason; `"nan"` yields `float("nan")` for failed slots. Order preserved.
 
+## Population initialization (`origami_engine.initialization`)
+
+Seed interpolation for optimizer start populations. See [POPULATION_INITIALIZATION.md](POPULATION_INITIALIZATION.md).
+
+### `SeedPattern`
+
+Immutable seed: `.name`, `.creases` (tuple of `Crease`), `.pattern` (validated `Pattern`), `.n_creases`, `.source` (JSON path or `None`), `.as_list()` → a fresh mutable `list[Crease]` on every call.
+
+### `load_seed(source, *, name=None) -> SeedPattern` · `load_seeds(sources) -> list[SeedPattern]`
+
+Load one or many crease JSON files. Each is schema-validated, must stay inside the sheet, keep folds within `MAX_FOLD`, and tile into valid faces; failures raise `SeedError` naming the file and the offending crease. Files are read only, never written. Duplicate seed names raise `SeedError`.
+
+### `check_compatible(a, b) -> None`
+
+Raise `IncompatibleSeedsError` unless the seeds share a crease count *and* crease topology (the multiset of unordered endpoint segments). Crease ordering is irrelevant; the error reports the differing segments. This is the strict predicate; `initialize_population` does not require it — it completes differing topologies automatically (see `complete_topology`).
+
+### `wrap_fold_angle(angle) -> float` · `interpolate_fold_angle(a, b, t) -> float`
+
+Wrap into `[−π, π]`; blend two fold angles along the shortest circular path. `t = 0` / `t = 1` return the inputs bit-exactly.
+
+### `edit_interpolate(a, b, t, *, name_a=None, name_b=None) -> list[Crease]`
+
+Interpolate two compatible crease lists at `t ∈ [0, 1]`. Endpoints are blended per shared vertex, angles via shortest path. Returns fresh `Crease` objects.
+
+### `interpolate_seeds(seeds, position, segment) -> list[Crease]`
+
+Interpolate along the seed chain with a global `position` (e.g. `1.5` = halfway from seed 1 to seed 2).
+
+### `complete_topology(seeds, *, min_face_angle_deg=10.0, projection_radius=0.06) -> tuple[list[SeedPattern], list[Crease], list[str]]`
+
+Graft seeds of **different topologies** onto one shared crease template so they become interpolatable. Tries, in order: **exact union** (lossless — union of all segments split at crossings, used when it tiles with faces no sharper than `min_face_angle_deg`) then **dominant projection** (the richest well-conditioned seed becomes the template; others are projected onto it by `cos(Δθ)`-weighted edge pooling within `projection_radius`). Returns `(completed_seeds, template, path)` where `path` is `["exact_union"]`, `["dominant_projection"]`, or `[]` when the inputs were already compatible (returned untouched). Deterministic; never mutates inputs; raises `IncompatibleSeedsError` only if the seeds cannot be united *and* none tiles on its own.
+
+### `initialize_population(seeds, population_size, samples_per_segment=None, allow_duplicates=False, *, seed_name_prefix="seed") -> InitialPopulation`
+
+Build a deterministic population from seeds given as `SeedPattern`s, JSON paths, or raw crease lists. If neighbouring seeds have different topologies they are completed automatically via `complete_topology` (never a random fallback, never a topology-mismatch raise for well-formed seeds). `InitialPopulation` has `.population` (`list[list[Crease]]`), `.provenance` (index-aligned records with `individual_id`, `origin`, `seed_a`, `seed_b`, `t`, `segment`, `n_creases`, `crease_hash`), `.seeds`, `.config`, `len()`, indexing, and `.summary()`. `.config` reports `topology_padded`, `completion_path` and `n_template_creases`.
+
+### `SeedError`, `IncompatibleSeedsError`
+
+`SeedError` — invalid/unusable seed input (`ValueError` subclass). `IncompatibleSeedsError` — topology or size mismatch (`SeedError` subclass). `initialize_population` only raises it for malformed seeds, not for differing topologies (those are completed).
+
 ## Visualization (`origami_engine.plotting`)
+
+### `plot_creases(creases, ax=None, *, pat=None, title=None, show_angles=False, show_face_numbers=False, show_loop_edges=False, fix_axes=False, legend=False) -> matplotlib.axes.Axes`
+
+Draw a crease pattern onto a supplied axis (`ax=None` creates and returns a new one). This is the composable primitive behind `plot_pattern`: with an axis you can lay several patterns out in one grid, e.g. a whole population. Style is fixed to the reference plot (light-grey sheet, mountain = crimson dashed, valley = royalblue dash-dot); the overlays are opt-in. `fix_axes=True` applies the reference `[-0.05S, 1.05S]` limits, equal aspect and hides the frame.
 
 ### `plot_pattern(creases, pat=None) -> None`
 

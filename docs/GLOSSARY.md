@@ -1,13 +1,13 @@
 # Glossary
 
-> **Documentation map:** [README](../README.md) · [Getting Started](GETTING_STARTED.md) · [Tutorials](TUTORIALS.md) · [Crease Format](CREASE_FORMAT.md) · [Simulation](SIMULATION.md) · [Evaluation](EVALUATION.md) · [API Reference](API_REFERENCE.md) · [Architecture](ARCHITECTURE.md) · [Troubleshooting](TROUBLESHOOTING.md) · **Glossary** · [Contributing](CONTRIBUTING.md)
+> **Documentation map:** [README](../README.md) · [Getting Started](GETTING_STARTED.md) · [Tutorials](TUTORIALS.md) · [Crease Format](CREASE_FORMAT.md) · [Simulation](SIMULATION.md) · [Evaluation](EVALUATION.md) · [Populations](POPULATION_INITIALIZATION.md) · [API Reference](API_REFERENCE.md) · [Architecture](ARCHITECTURE.md) · [Troubleshooting](TROUBLESHOOTING.md) · **Glossary** · [Contributing](CONTRIBUTING.md)
 
 Terminology used across the documentation and the code.
 
 | Term | Meaning |
 |---|---|
 | **Crease** | A line segment on the flat sheet with a signed target fold angle (`Crease(p1, p2, angle)`). Negative angle = mountain fold, positive = valley fold (radians in the Python API). |
-| **Mountain / Valley fold** | Fold direction convention: mountain = crease folds "up" (negative angle), valley = folds "down" (positive angle). In `plot_pattern`: mountain = crimson dashed, valley = royalblue dash-dot. |
+| **Mountain / Valley fold** | Fold direction convention: mountain = crease folds "up" (negative angle), valley = folds "down" (positive angle). In `plot_pattern` / `plot_creases`: mountain = crimson dashed, valley = royalblue dash-dot. |
 | **Sheet** | The unit square `[0, S]²` with `S = 1.0` (1 m × 1 m) the paper is cut from. |
 | **Face** | A polygon of the crease graph — a rigid panel of the folded sheet. `build_pattern` reconstructs faces by polygonizing the crease arrangement. |
 | **Edge** | A shared boundary segment between two faces (`{"i", "j", "p", "q", "crease"}` in `Pattern.edges`). |
@@ -33,6 +33,11 @@ Terminology used across the documentation and the code.
 | **MJX** | MuJoCo's JAX backend (`mujoco.mjx`) — consumes the same MJCF XML and enables batched/GPU simulation. A natural future backend for `evaluate_population`; see the discussion in [SIMULATION.md](SIMULATION.md). |
 | **`origami-render`** | Console script installed by the package (entry point `origami_engine.render_individual:main`) that renders the default pattern to `individual_simulation.mp4` + `render_report.json` in the current working directory. |
 | **JSON Schema** | `origami_engine/schemas/crease_pattern.schema.json` (draft 2020-12) validating crease input files; exposed as `origami_engine.CREASE_SCHEMA`. |
+| **Seed** | A crease-pattern JSON file used as an interpolation anchor for a starting population (`SeedPattern`). Several compatible seeds define a chain of segments. |
+| **Seed interpolation** | Building optimizer start populations by blending neighbouring seeds instead of sampling randomly: endpoints blend per shared vertex, fold angles follow the shortest path on the 2π circle. |
+| **Topology compatibility** | Two seeds are interpolable when they have the same crease count and the same multiset of unordered endpoint segments — crease order is irrelevant. |
+| **Provenance** | The per-individual record kept alongside a generated genome: `origin` (`seed`/`interpolated`), `seed_a`, `seed_b`, `t`, `segment`. Kept separate from the crease list so the genome stays a plain `list[Crease]`. |
+| **Segment** | The interval between two neighbouring seeds, `seed_k → seed_{k+1}`, along the interpolation chain. |
 
 ## See also
 
