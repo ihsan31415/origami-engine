@@ -21,9 +21,9 @@ from .constants import (
     V,
 )
 from .dynamics import drive_table, paper_centroid, run_simulation
-from .evaluation import compute_forward_displacement, evaluate_individual, evaluate_population
+from .evaluation import compute_forward_displacement, evaluate_batch, evaluate_individual, evaluate_population
 from .geometry import build_pattern
-from .model import generate_xml
+from .model import compile_model, generate_xml
 from .patterns import (
     DEFAULT_PATTERN_JSON,
     load_default_creases,
@@ -34,7 +34,7 @@ from .plotting import plot_pattern
 from .serialization import CREASE_SCHEMA, load_creases_from_json, normalize_creases, save_creases_to_json
 from .types import Crease, Pattern, SimulationResult
 
-__version__ = "0.1.1"
+__version__ = "1.2.0"
 
 __all__ = [
     "CREASE_SCHEMA",
@@ -53,8 +53,10 @@ __all__ = [
     "SimulationResult",
     "V",
     "build_pattern",
+    "compile_model",
     "compute_forward_displacement",
     "drive_table",
+    "evaluate_batch",
     "evaluate_individual",
     "evaluate_population",
     "generate_xml",

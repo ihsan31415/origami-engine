@@ -122,7 +122,7 @@ population = [load_default_creases(), load_default_creases(), load_default_creas
 # Sequential (workers=1, default):
 scores = evaluate_population(population, duration=4.0, workers=1)
 
-# Parallel across processes (each individual is a full MuJoCo simulation):
+# Parallel across C++ rollout threads (compiled models, one thread pool):
 scores = evaluate_population(population, duration=4.0, workers=4, error_policy="raise")
 # error_policy="nan" returns float('nan') for failed individuals instead of raising
 
@@ -130,7 +130,7 @@ best = max(zip(scores, population), key=lambda t: t[0])
 print("best fitness:", best[0])
 ```
 
-Results keep the input order. See [EVALUATION.md](EVALUATION.md) for parallel semantics and a GA loop sketch.
+Results keep the input order. `evaluate_batch(...)` exposes the same batch path directly and returns `-np.inf` for invalid candidates. See [EVALUATION.md](EVALUATION.md) for batch semantics and a GA loop sketch.
 
 Runnable version: `python examples/04_evaluate_population.py`.
 

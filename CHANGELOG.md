@@ -8,6 +8,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-01
+
+### Added
+- `compile_model(pat)` — build a validated `Pattern` directly into a
+  `mujoco.MjModel` through `MjSpec`, with native table position servos for
+  open-loop rollout. `generate_xml` remains available for XML output.
+- `evaluate_batch(creases_list, ...)` — batch fitness scoring through the C++
+  `mujoco.rollout` thread pool. Models are compiled concurrently, grouped by
+  MuJoCo size signature, and scored from precomputed control matrices. Invalid
+  or unstable candidates return `-np.inf` instead of aborting the batch.
+- Three executed `evosax` notebooks under `examples/notebooks/`: CMA-ES,
+  EvoTF, and CMA-LES optimization of the reference pattern against
+  `evaluate_batch`.
+- `tests/test_batch_upgrade.py` — compiled-vs-XML topology parity,
+  batch/individual numerical equivalence, mixed-topology groups, fault
+  tolerance and error policies, plus a 64-candidate speed/memory benchmark.
+
+### Changed
+- `evaluate_population` keeps its signature and return format but now delegates
+  to `evaluate_batch`; `workers` means C++ rollout threads rather than Python
+  processes. `error_policy` behavior is preserved.
+- `evaluate_individual` uses the same compiled model and control matrix as the
+  batch path, so single and batch scores agree to floating-point precision.
+- Fitness is now true net centroid displacement (`final - initial`); the legacy
+  simulation path also computes the initial centroid after `mj_forward`.
+- Batch rollout keeps only the final state of each trajectory and chunks large
+  groups to a bounded temporary-state budget.
+- Documentation updated for the batch API, thread-pool semantics, chunked state
+  memory, compiled models, and the new notebooks.
+
+### Fixed
+- Validation errors in one candidate no longer abort a population evaluation.
+- Table servo damping is critically damped, preventing non-finite states for
+  large fold patterns during long rollouts.
+
 ## [1.1.0] - 2026-11-22
 
 ### Added
@@ -84,7 +119,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `experiments/` archive: `TIMELINE.md` and `prototype_notebooks.zip`
 - README badge row (CI, Python 3.10+, Apache-2.0, ruff, pre-commit, MuJoCo)
 
-[Unreleased]: https://github.com/ihsan31415/origami-engine/compare/1.1.0...HEAD
+[Unreleased]: https://github.com/ihsan31415/origami-engine/compare/1.2.0...HEAD
+[1.2.0]: https://github.com/ihsan31415/origami-engine/compare/1.1.0...1.2.0
 [1.1.0]: https://github.com/ihsan31415/origami-engine/compare/v1.0.0...1.1.0
 [1.0.0]: https://github.com/ihsan31415/origami-engine/compare/v0.8.0-alpha...v1.0.0
 [0.8.0-alpha]: https://github.com/ihsan31415/origami-engine/releases/tag/v0.8.0-alpha

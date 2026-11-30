@@ -139,11 +139,12 @@ For in-depth information, see the dedicated documentation files:
 - **[ARCHITECTURE.md](docs/ARCHITECTURE.md)** — module overview, data flow, and design decisions
 - **[CREASE_FORMAT.md](docs/CREASE_FORMAT.md)** — crease semantics and the JSON input format (validated against the JSON Schema)
 - **[SIMULATION.md](docs/SIMULATION.md)** — MuJoCo XML model structure, the step loop, rendering, and the `origami-render` CLI
-- **[EVALUATION.md](docs/EVALUATION.md)** — fitness semantics and sequential/parallel population evaluation
+- **[EVALUATION.md](docs/EVALUATION.md)** — fitness semantics and C++ thread-pool batch population evaluation
 - **[TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)** — install, headless, pattern-validity, and simulation-stability issues
 - **[GLOSSARY.md](docs/GLOSSARY.md)** — domain terminology
 - **[CONTRIBUTING.md](docs/CONTRIBUTING.md)** — dev setup, checks, and the PR process
 - `examples/` — **[README.md](examples/README.md)**: what each runnable example script does
+- `examples/notebooks/` — executed `evosax` CMA-ES, EvoTF and CMA-LES notebooks built on `evaluate_batch`
 - `experiments/` — **[TIMELINE.md](experiments/TIMELINE.md)**: the archived prototyping notebooks and how they map to the engine
 
 *All documentation lives in [`docs/`](docs).*
@@ -155,9 +156,9 @@ For in-depth information, see the dedicated documentation files:
 - `origami_engine/constants.py` — shared physical/solver constants
 - `origami_engine/types.py` — `Crease`, `Pattern`, `SimulationResult` domain types
 - `origami_engine/geometry.py` — crease graph / face reconstruction (`build_pattern`)
-- `origami_engine/model.py` — MuJoCo XML generation (`generate_xml`)
+- `origami_engine/model.py` — MuJoCo model compilation (`compile_model`, legacy `generate_xml`)
 - `origami_engine/dynamics.py` — simulation loop, table vibration, centroids
-- `origami_engine/evaluation.py` — fitness APIs (`evaluate_individual`, `evaluate_population`)
+- `origami_engine/evaluation.py` — fitness APIs (`evaluate_individual`, `evaluate_batch`, `evaluate_population`)
 - `origami_engine/patterns.py` — reusable reference crease patterns
 - `origami_engine/render_individual.py` — render to MP4/video report
 - `origami_engine/example.py` — minimal evaluation workflow
@@ -172,6 +173,8 @@ from origami_engine import (
     CREASE_SCHEMA,
     Crease,
     build_pattern,
+    compile_model,
+    evaluate_batch,
     evaluate_individual,
     evaluate_population,
     load_creases_from_json,

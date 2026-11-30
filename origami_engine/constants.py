@@ -24,6 +24,15 @@ VIB_FREQ = 75.0
 VIB_AMP_X = 0.0
 VIB_AMP_Z = 0.0013
 
+# Batch table drive: the table is a heavy servo-actuated body so an open-loop
+# control matrix can reproduce the sinusoidal support motion inside
+# ``mujoco.rollout`` without Python callbacks.
+TABLE_SERVO_KP = 4.0e8
+# Critically damped for the 1000 kg support table: 2*sqrt(KP * mass).
+# Under-damping (e.g. 8.8e5) lets the stiff servo inject high-frequency energy
+# into the paper contacts at the 75 Hz drive and makes large patterns unstable.
+TABLE_SERVO_KV = 1.26e6
+
 # Constraint solver tuning
 EQ_SOLREF = "0.005 1"
 EQ_SOLIMP = "0.95 0.99 0.001"
@@ -58,6 +67,8 @@ __all__ = [
     "STRETCH_DAMP",
     "STRETCH_K",
     "STRETCH_MAX",
+    "TABLE_SERVO_KP",
+    "TABLE_SERVO_KV",
     "THICK",
     "VIB_AMP_X",
     "VIB_AMP_Z",

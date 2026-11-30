@@ -50,7 +50,7 @@ See [CREASE_FORMAT.md](CREASE_FORMAT.md) for the full format rules and the JSON 
 
 **`FloatingPointError: unstable simulation: non-finite joint coordinates produced.`** — the fold exploded (usually extreme target angles, too-long `duration`, or aggressive vibration). Try: smaller fold angles (`|angle| ≤ MAX_FOLD = 0.98π` is enforced, but smaller is more stable), shorter `duration`, `vibrate=False` or smaller `amp_z`/`freq_hz`, or `generate_xml(..., coll_thick=...)` thin-collision mode.
 
-**Simulation is slow** — cost is `duration / 0.001` steps (8 s ⇒ 8000 `mj_step` calls) plus mesh contact. Use short `duration` while iterating; parallelize populations with `evaluate_population(..., workers=N)`.
+**Simulation is slow** — cost is `duration / 0.001` steps (8 s ⇒ 8000 `mj_step` calls) plus mesh contact. Use short `duration` while iterating; score populations with `evaluate_batch(...)` (or `evaluate_population(..., workers=N)`), which runs the C++ rollout thread pool with precomputed controls.
 
 ## PyPI install vs source checkout
 

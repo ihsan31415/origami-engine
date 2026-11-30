@@ -26,7 +26,7 @@ Terminology used across the documentation and the code.
 | **Paper centroid** | Mean XY of all non-table geom positions (`paper_centroid`) — the tracked point of the sheet. |
 | **Forward displacement** | Fitness score: `dot(final_centroid − initial_centroid, normalize(trajectory))` — how far the sheet moved along the requested direction while folding. |
 | **Trajectory** | Fitness direction: a 2/3-vector, or an (N,2)/(N,3) waypoint array (direction = last − first), normalized. Default `(1, 0, 0)` = +x. |
-| **Individual / population** | Evaluation terminology borrowed from genetic algorithms: one crease pattern = one individual; `evaluate_population` scores a list of them (optionally in a process pool via `workers`). |
+| **Individual / population** | Evaluation terminology borrowed from genetic algorithms: one crease pattern = one individual; `evaluate_population` scores a list of them, now via the C++ `mujoco.rollout` thread pool. `evaluate_batch` exposes the batch path directly. |
 | **Miura-ori** | The classic rigid-foldable origami tessellation used as the reference pattern (24 creases, 16 faces, 9 loop edges) — repo copy at `crease_patterns/reference_miura_4x4.json`, packaged copy at `origami_engine/crease_patterns/reference_miura_4x4.json` (shipped in the wheel, byte-identical). |
 | **`solref` / `solimp`** | MuJoCo constraint solver softness parameters (time constant/damping and impedance) tuned in `constants.py` (`EQ_SOLREF`, `EQ_SOLIMP`, geom defaults). |
 | **`condim`** | Contact dimensionality (3 = normal + 2 friction directions) used for paper geoms and the table. |
