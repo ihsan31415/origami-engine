@@ -8,6 +8,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-01
+
+### Added
+- Seed-pattern interpolation for population initialization:
+  `initialize_population(seeds, ...)` loads and validates one or more crease
+  JSON files read-only and blends between them — fold angles along the shortest
+  path on the 2π circle, endpoints shared per vertex, deterministic per-segment
+  distribution, and per-individual provenance (`origin`, `seed_a`, `seed_b`,
+  `t`, `segment`). Random initialization remains available.
+- `complete_topology(seeds, ...)` — graft seeds with **different topologies**
+  onto one shared crease template instead of raising `IncompatibleSeedsError`.
+  Two deterministic paths: **exact union** (lossless; used when the union tiles
+  with faces ≥ `min_face_angle_deg`) then **dominant projection** (the richest
+  well-conditioned seed becomes the template and others are projected onto it by
+  `cos(Δθ)`-weighted edge pooling; the dominant seed is kept exactly). Exported
+  from the `origami_engine` package.
+- Public `plot_creases(creases, ax=None, ...)` plotting primitive in
+  `origami_engine.plotting`; `plot_pattern` now delegates to it with unchanged
+  output.
+- `examples/06_seed_interpolation.py` and
+  `notebooks/inspect_population_interpolation.ipynb`, plus `docs/POPULATION_INITIALIZATION.md`
+  and `docs/IMPLEMENTATION_REPORT_seed_interpolation.md`.
+- `tests/test_initialization.py` (seed interpolation + topology completion) and
+  `tests/test_plotting.py` (`plot_creases`).
+
+### Changed
+- `initialize_population` now auto-completes neighbours with differing
+  topologies and reports `topology_padded`, `completion_path`
+  (`["exact_union"]`, `["dominant_projection"]`, or `[]`) and
+  `n_template_creases` in `result.config`. `check_compatible` remains the strict
+  predicate. There is no silent random fallback.
+
 ## [1.2.0] - 2026-12-01
 
 ### Added
@@ -119,7 +151,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `experiments/` archive: `TIMELINE.md` and `prototype_notebooks.zip`
 - README badge row (CI, Python 3.10+, Apache-2.0, ruff, pre-commit, MuJoCo)
 
-[Unreleased]: https://github.com/ihsan31415/origami-engine/compare/1.2.0...HEAD
+[Unreleased]: https://github.com/ihsan31415/origami-engine/compare/1.3.0...HEAD
+[1.3.0]: https://github.com/ihsan31415/origami-engine/compare/1.2.0...1.3.0
 [1.2.0]: https://github.com/ihsan31415/origami-engine/compare/1.1.0...1.2.0
 [1.1.0]: https://github.com/ihsan31415/origami-engine/compare/v1.0.0...1.1.0
 [1.0.0]: https://github.com/ihsan31415/origami-engine/compare/v0.8.0-alpha...v1.0.0
