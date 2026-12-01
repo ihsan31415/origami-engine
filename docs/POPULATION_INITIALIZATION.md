@@ -11,7 +11,9 @@ interpolates between several **seed crease patterns** supplied as JSON files, so
 an optimizer starts from a diverse but structurally coherent set of patterns.
 
 - **Seed loading** — an arbitrary number of crease JSON files, each validated.
-- **Topology-safe interpolation** — compatible seeds only, with explicit errors.
+- **Topology-safe interpolation** — compatible seeds blend fold angles; seeds
+  with displaced vertices or different crease sets are bridged by a vertex
+  correspondence, so the whole 2D geometry morphs instead of freezing.
 - **Configurable distribution** — population size, samples per segment, duplicates.
 - **Provenance** — every individual records where it came from.
 
@@ -61,76 +63,87 @@ individual can never alias another.
 
 ## Interpolation
 
-For two compatible seeds `A` and `B` and a parameter `t ∈ [0, 1]`:
+For two seeds `A` and `B` and a parameter `t ∈ [0, 1]`:
 
 - **`t = 0` reproduces `A` exactly**, `t = 1` reproduces `B` exactly.
-- Intermediate values blend every matched crease.
+- Intermediate values blend **both fold angles and vertex coordinates**, so the
+  2D geometry slides as the folds change.
 
-Three decisions make this safe:
+**Compatible seeds (fast path).** Interpolation needs the same crease count
+*and* the same crease topology (the same unordered endpoint segments, compared
+as a multiset because a pattern may fold one line twice). Crease **ordering**
+may differ between files: creases are matched by their endpoints, never by
+index, so two files exported in different orders still line up. For these
+seeds coordinate branching is unnecessary and `edit_interpolate` blends each
+matched crease directly.
 
-**Compatibility.** Interpolation needs the same crease count *and* the same
-crease topology (the same unordered endpoint segments, compared as a multiset
-because a pattern may fold one line twice). Crease **ordering** may differ
-between files: creases are matched by their endpoints, never by index, so two
-files exported in different orders still line up.
-
-**Differing topologies never raise.** When neighbouring seeds do not share a
-topology, `initialize_population` *completes* them onto one shared template
-before interpolating (see [Topology completion](#topology-completion-mixing-different-topologies)).
-It never falls back to random individuals and never raises for a topology
-mismatch on well-formed seeds.
+**Different topology or displaced vertices (morph path).** When the strict
+predicate rejects the pair, `build_morph_plan` builds a **vertex
+correspondence** and `MorphPlan.at(t)` interpolates positions and angles over
+the shared topology (see
+[Vertex morphing](#vertex-morphing-displaced-vertices-and-different-topologies)).
+It never raises for topology and never falls back to random individuals.
 
 **Angles.** Fold angles interpolate along the **shortest path on the circle**
 (period `2π`). `+170° → −170°` therefore moves 20° through the `±180°` seam
 rather than 340° back through zero. Zero folds stay exactly zero.
 
-**Endpoints.** Endpoint coordinates are *shared vertices* in these patterns, so
-they are blended per vertex (the same seed vertex always maps to the same
-interpolated vertex). This keeps the interpolated pattern tiled. Every
-generated individual is still a valid crease pattern; you can check with
-`build_pattern`.
+**Vertices.** Shared vertices are matched once and then move linearly:
+`vertices(t) = (1−t)·A + t·B[matched]`. The same interpolated vertex feeds
+every incident crease, so the pattern stays tiled. Edges that only one seed
+folds become passive `0°` hinges in the other end. Every generated individual
+is still a valid crease pattern; check with `build_pattern`.
 
-## Topology completion: mixing different topologies
+## Vertex morphing: displaced vertices and different topologies
 
-Seeds with **different crease topologies** (a 4×4 Miura next to a free-form
-sketch, two lattices at different resolutions, …) are accepted. Before
-interpolating, `complete_topology` grafts every seed onto **one shared crease
-template** so they become compatible. It tries two strategies in order:
+Seeds may differ in vertex positions, crease sets, or both. `build_morph_plan`
+bridges them without freezing geometry or blanking a sheet:
 
-1. **Exact union** (`completion_path == ["exact_union"]`). Take the union of
-   every seed's segments, split at all crossings. If that union tiles the sheet
-   into well-conditioned faces (smallest face angle ≥ `min_face_angle_deg`,
-   default 10°), it becomes the template. Each seed is *padded* with
-   `0`-degree bridges on the template edges it does not fold, so every fold is
-   preserved to float precision — **lossless**.
-2. **Dominant projection** (`completion_path == ["dominant_projection"]`).
-   If the union is ill-conditioned (free-form folds crossing a lattice at
-   non-lattice points leave slivers), the seed with the richest well-conditioned
-   fold structure becomes the template and the others are **projected** onto it
-   by edge-orientation pooling: each seed fold contributes to nearby template
-   edges weighted by `cos(Δθ)` (alignment of directions) and proximity within
-   `projection_radius`. The dominant seed is filled directly, so it keeps *all*
-   of its folds exactly; sparser seeds snap onto it. A free-form seed is never
-   faded to a blank sheet.
+1. Take the distinct crease endpoints of both seeds.
+2. **Pad the sparser seed** by subdividing its longest creases at midpoint
+   vertices until both sides have the same vertex count. Each half keeps the
+   original fold angle, so the crease is not blanked; edges that only one seed
+   has later become `0°` passive hinges.
+3. **Match vertices** — topologically when the grids are isomorphic, otherwise
+   by minimum-cost bipartite assignment
+   (`scipy.optimize.linear_sum_assignment` when available; a deterministic
+   greedy pairing otherwise) on squared `(x, y)` distance. The four sheet
+   corners are pinned so the outline can never be matched across itself.
+4. **Union the crease sets** over the shared vertex labels, splitting an edge at
+   any matched vertex that lies inside it so T-junctions stay consistent.
+5. **Validate the blend.** The label union is sampled at several `t` values
+   (`0.1 … 0.9`); if any intermediate fails `build_pattern(...).valid` the plan
+   falls back to a shared, well-conditioned template whose coordinates are
+   **warped into each seed's own frame**: matched template vertices take the
+   seed's exact position and the rest are displaced by an
+   inverse-distance-weighted average of those displacements. This is what
+   keeps a free-form pattern against a lattice from producing sliver faces.
 
-The two paths are deterministic and seed files are never modified. The chosen
-strategy is reported in `result.config`:
+`MorphPlan.at(t)` then returns the crease list at any `t`: every vertex moves
+linearly from its `A` position to its matched `B` position, and each edge's
+fold angle follows the shortest circular path. Edges unique to one seed are
+passive (`0°`) at the other end, so no seed is resampled onto an axis-aligned
+blank grid.
+
+The plan is deterministic, uses independent arrays per individual, and never
+mutates the seeds. `build_morph_plan` and `morph_interpolate` are public for
+inspection; `edit_interpolate` uses the same plan for incompatible pairs.
+`complete_topology` remains public as the underlying completion helper.
+
+Population metadata reports the path taken:
 
 | Key | Meaning |
 |---|---|
-| `topology_padded` | `True` when seeds were completed (topologies differed). |
-| `completion_path` | `["exact_union"]`, `["dominant_projection"]`, or `[]` (already compatible). |
-| `n_template_creases` | Template size in creases, or `None` when no completion was needed. |
+| `topology_padded` | `True` when seeds needed a vertex correspondence. |
+| `completion_path` | `["vertex_morph"]`, or `[]` when every neighbouring pair was already compatible. |
+| `n_template_creases` | Edges in the shared morph topology, or `None` when no morphing was needed. |
 
-`complete_topology(seeds, *, min_face_angle_deg=10.0, projection_radius=0.06)`
-is public if you want to inspect the completed seeds, the template and the
-path yourself.
-
-> **Caveat.** Exact union preserves *axis-aligned / lattice* folds perfectly.
-> A genuinely free-form seed (folds pointing in many directions) cannot keep
-> every fold under *any* single shared lattice; dominant projection keeps its
-> shape on the template but snaps the other seeds onto that template. If the
-> union path applies, nothing is lost.
+> **Caveat.** The union topology is preferred only when it stays valid across
+> the blend. For very dissimilar geometry (e.g. a free-form sketch against a
+> regular lattice) the warped-template fallback is used; it preserves both
+> endpoints' recognisable shape but may snap intermediate folds onto the
+> template's connectivity. Check `build_pattern(...).valid` if you rely on
+> specific intermediate geometry.
 
 ## Population distribution
 
@@ -197,7 +210,10 @@ prepends the seeds to a random remainder.
 2. every generated individual, grouped by interpolation segment, using the
    project's `plot_creases`;
 3. a progression plot marking each seed and each interpolated individual
-   (with its `t`) along the seed sequence.
+   (with its `t`) along the seed sequence;
+4. a vertex-correspondence morph between displaced seeds at `t = 0.14 … 0.86`,
+   drawn with `plot_creases`, where passive `0°` hinges appear as faint grey
+   dotted lines.
 
 Run it headless with:
 
@@ -210,17 +226,18 @@ The seed files it uses live in `notebooks/data/`.
 
 ## Limitations
 
-- **Fixed topology.** Seeds must share crease count and endpoint topology.
-  Supporting seeds with different topologies would need a crease
-  correspondence/alignment step (matching creases across patterns, inserting or
-  removing creases); that is deliberately not implemented rather than silently
-  guessing.
-- **No geometric validity repair.** Interpolation preserves endpoint sharing,
-  so it keeps tiling in practice, but a wildly different pair of seeds can in
-  principle produce a degenerate face. Check `build_pattern(...).valid` if you
-  interpolate very dissimilar seeds.
-- **Linear motion only.** Endpoint paths are straight lines; seeds that would
-  have to fold "through" each other are not detected.
-- **Frozen angles during a segment.** `t` is the only interpolation parameter;
-  mountain/valley signs come from the seeds (the shortest-path rule can cross
-  zero when seeds differ by more than 180°, e.g. a mismatched fold direction).
+- **Correspondence is geometric, not semantic.** Vertices are matched by
+  position/topology, not by an authored crease identity. With near-symmetric
+  patterns a vertex can pair with the "wrong" neighbour; the fallback template
+  limits the damage but cannot know designer intent.
+- **Warped-template fallback resamples intermediate folds.** When the label
+  union would produce sliver faces, intermediate patterns follow a shared
+  template with warped coordinates instead of the literal union of both crease
+  sets. Endpoints still reproduce each seed's shape, and every sampled `t`
+  validates, but intermediate fold connectivity is the template's.
+- **Linear motion only.** Vertex paths are straight lines; seeds that would
+  have to fold "through" each other are not detected (no collision-aware path).
+- **Fixed fold directions per segment.** `t` is the only interpolation
+  parameter; mountain/valley signs come from the seeds (the shortest-path rule
+  can cross zero when seeds differ by more than 180°, e.g. a mismatched fold
+  direction).

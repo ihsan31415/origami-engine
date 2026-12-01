@@ -2,6 +2,7 @@
 
 **Branch:** `feat/seed-interpolation-init` (from `main` @ `6dbe321`)
 **Status:** implementation, tests, notebook and docs complete; lint/format/types/tests green.
+**Released:** 1.4.0 (vertex-coordinate morphing revision in §11).
 
 ## 1. Summary
 
@@ -43,28 +44,27 @@ Not touched: `evaluation.py`, `dynamics.py`, `model.py`, `geometry.py`, `pattern
 — creases are matched by endpoint key, never by index — which matters because the
 packaged reference folds one line twice (creases 1 and 12).
 
-**Differing topologies never raise** (`complete_topology`). `check_compatible` remains the
-strict predicate, but `initialize_population` completes neighbours with different topologies
-onto one shared template before interpolating. Two deterministic strategies, in order:
+**Differing topologies never raise** (`build_morph_plan`). `check_compatible` remains the
+strict predicate, but `initialize_population` bridges incompatible neighbours with a vertex
+correspondence so the full 2D geometry morphs instead of freezing:
 
-1. **Exact union** (`completion_path == ["exact_union"]`): union of all seeds' segments split
-   at crossings; used when it tiles with faces no sharper than `min_face_angle_deg` (10°).
-   Each seed is padded with `0`-degree bridges on template edges it does not fold — every
-   fold is preserved to float precision (lossless).
-2. **Dominant projection** (`completion_path == ["dominant_projection"]`): when the union is
-   ill-conditioned (free-form folds crossing a lattice leave slivers), the seed with the
-   richest well-conditioned fold structure becomes the template and the others are projected
-   onto it by `cos(Δθ)`-weighted edge pooling within `projection_radius`. The dominant seed is
-   filled directly (all its folds kept); sparser seeds snap onto it. A free-form seed is never
-   faded to a blank sheet.
+1. **Pad** the sparser seed by subdividing its longest creases at midpoint vertices until
+   both sides have the same vertex count; each half keeps the original fold angle, and
+   edges present in only one seed become `0°` passive hinges.
+2. **Match** seed-B vertices to seed-A labels (topologically when isomorphic, otherwise
+   minimum-cost bipartite assignment on `(x, y)` with the sheet corners pinned; scipy when
+   available, deterministic greedy pairing otherwise).
+3. **Union** the crease sets over the shared labels, splitting edges at matched vertices so
+   T-junctions stay consistent, and treat edges missing from one seed as `0°` passive hinges.
+4. **Validate** the union on sampled `t`. If sliver faces appear (a free-form pattern against
+   a lattice, say), fall back to a shared well-conditioned template whose coordinates are
+   **warped** into each seed's frame — matched vertices take the seed's exact position and the
+   rest receive an inverse-distance-weighted average of the matched displacements.
 
-Both paths are deterministic, never mutate the inputs, and read seed files only. There is no
-silent random fallback. The chosen path is reported via `result.config["completion_path"]`
-(`["exact_union"]`, `["dominant_projection"]`, or `[]` when already compatible).
-
-**Caveat.** Exact union preserves lattice/axis-aligned folds perfectly. A genuinely free-form
-seed (folds in many directions) cannot keep every fold on any single shared lattice; dominant
-projection keeps *its* shape on the template and snaps the other seeds onto it.
+Both endpoints still reproduce their seed's geometry, coordinates move for every `t`, and
+neither end is blank. The path is deterministic, never mutates the inputs, and reads seed
+files only. There is no silent random fallback. `result.config["completion_path"]` is
+`["vertex_morph"]` for a morphed segment and `[]` when every neighbour was already compatible.
 
 **Angles** (`interpolate_fold_angle`) blend along the shortest path on the 2π circle, so
 `+170° → −170°` moves 20° through the ±180° seam rather than 340° through 0. `t = 0`/`t = 1`
@@ -72,8 +72,10 @@ return the inputs bit-exactly; in-range values are returned unchanged (`wrap_fol
 short-circuits), which preserves exact seed reproduction.
 
 **Endpoints** blend per shared vertex (identical seed vertices always map to the same
-interpolated vertex), which keeps the interpolated arrangement tiled. All fixture-derived
-individuals were verified with `build_pattern(...).valid`.
+interpolated vertex), which keeps the interpolated arrangement tiled. For incompatible seeds
+the same rule runs over a matched correspondence instead, so displaced vertices genuinely
+travel rather than being rewritten onto a static template. All fixture-derived individuals
+were verified with `build_pattern(...).valid`.
 
 ## 4. Seed validation
 
@@ -165,13 +167,14 @@ determinism, direct usability with `evaluate_batch`, and random-init sanity.
 
 ## 9. Known limitations
 
-- **Fixed topology only.** Seeds with different crease correspondences are rejected by
-  design rather than guessed. Supporting them needs a crease-alignment step
-  (matching, inserting/removing creases) — a deliberate non-goal here.
-- **No validity repair.** Endpoint sharing preserves tiling in practice (all generated
-  fixtures were valid), but very dissimilar seeds could in principle create a sliver
-  face; callers can check `build_pattern(...).valid`.
-- **Linear endpoint motion.** Seeds that would have to fold "through" each other are not
+- **Geometric, not semantic, correspondence.** Vertices are matched by position/topology,
+  not by an authored crease identity; near-symmetric patterns can pair the "wrong"
+  neighbours. The warped-template fallback limits the damage but cannot know designer intent.
+- **Fallback resamples intermediate folds.** When the literal union would produce sliver
+  faces, intermediate patterns follow a shared template with warped coordinates. Endpoints
+  still reproduce each seed's shape and sampled `t` values validate, but intermediate fold
+  connectivity is the template's.
+- **Linear vertex motion.** Seeds that would have to fold "through" each other are not
   detected; there is no collision-aware path.
 - **Angles follow the chain only.** `t` is the sole parameter per segment; the
   shortest-path rule can cross zero if neighbouring seeds differ by more than 180° in one
@@ -194,3 +197,64 @@ that draws onto a supplied axis, with opt-in overlays (`show_angles`, `show_face
   assertion that every individual appears.
 - Covered by `tests/test_plotting.py`, including a check that `plot_creases` leaves other axes
   untouched and that overlays require a `Pattern`.
+
+## 11. Revision: vertex-coordinate morphing
+
+The first completion design rewrote every seed onto one *static* coordinate template
+(`_pad_seed` / `_project_onto_template`). Fold angles interpolated, but crease lines stayed
+put whenever seeds had displaced vertices or different topology. This revision replaces the
+static graft with a correspondence that moves the whole 2D geometry.
+
+**New public surface**
+
+- `MorphPlan` — `positions_a/positions_b` (`N × 2`), `edges`, `angles_a`, `angles_b`,
+  `n_vertices`, `n_edges`, `n_passive_a`, `n_passive_b`, and `at(t)`.
+- `build_morph_plan(seed_a, seed_b)` — pad → match → unioned edges → validity check, with a
+  warped-template fallback.
+- `morph_interpolate(seed_a, seed_b, t)` — `build_morph_plan(...).at(t)`.
+
+`edit_interpolate` keeps the fast per-crease path for strictly compatible seeds and uses the
+plan for everything else; `t = 0` / `t = 1` still reproduce the inputs bit-exactly.
+`initialize_population` builds one plan per incompatible segment, reports
+`completion_path == ["vertex_morph"]`, and sets `n_template_creases` to the plan's edge count.
+No change was made to fitness evaluation, GA operators, or the simulation backend.
+
+**Padding and matching.** The sparser seed has its longest creases subdivided at midpoint
+vertices (both collinear halves keep the original fold angle) until vertex counts agree; edges
+that only one seed has become `0°` hinges. Matching uses a minimum-cost assignment on
+squared `(x, y)` distance (`scipy.optimize.linear_sum_assignment` when importable, otherwise a
+deterministic greedy pairing), with the sheet corners pinned by a large negative cost. The
+module imports scipy under a guard and does not declare a new dependency.
+
+**Validation and fallback.** The union plan is sampled at `t ∈ {0.1, 0.2, 0.35, 0.5, 0.65,
+0.8, 0.9}`. If any sample is not a valid tiling, the plan is rebuilt on a shared
+well-conditioned template (the dominant seed's split template or the simplest seed's) with
+per-seed warped coordinates: matched vertices take the seed's exact position and unmatched
+ones receive an inverse-distance-weighted displacement. This removed the sliver invalids that
+a free-form packaged pattern produced against the lattice seeds.
+
+**Plotting.** `plot_creases` draws `0°` hinges as faint grey dotted lines (`color="0.55"`,
+`ls=":"`, `lw=0.9`, `alpha=0.7`) and adds a `Passive (0°)` legend key only when present, so
+morph notebook panels distinguish passive structural edges from active mountain/valley folds.
+
+**Notebook.** Section 8 builds two deliberately different seeds (one with displaced interior
+vertices, a dropped crease, and a shared `0°` hinge) and renders `t = 0.14 → 0.86` with
+`plot_creases`. Every panel is valid with `45` faces; one passive hinge and a moving vertex
+are visible throughout.
+
+**Verification (local CPU, existing `.venv`).**
+
+| Check | Result |
+|---|---|
+| `ruff check origami_engine tests` | clean |
+| `ruff format --check origami_engine tests` | 21 files formatted |
+| `mypy origami_engine` | no issues in 15 source files |
+| `pytest -q` | **103 passed**, 1 expected failure (`test_repo_root_copy_matches_packaged_copy`, caused only by the user's uncommitted edit to the repo-root reference) |
+| Notebook execution | 12/12 code cells, 7 figures, 0 errors |
+| Morph validity probes | packaged↔lattice, lattice↔displaced-lattice, displaced↔reference all valid at every sampled `t`; no blank sheets |
+
+New tests cover: morphing different topology never raises, coordinates actually move,
+unequal vertex counts are padded, passive hinges stay within `MAX_FOLD`, shared vertices stay
+shared, transformed `t` positions are the exact linear blends, endpoint exactness,
+determinism, input immutability, and the public exports. The two population tests now assert
+`completion_path == ["vertex_morph"]` and that interpolated vertices moved.

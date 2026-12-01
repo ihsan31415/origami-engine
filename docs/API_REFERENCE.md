@@ -125,15 +125,23 @@ Load one or many crease JSON files. Each is schema-validated, must stay inside t
 
 ### `check_compatible(a, b) -> None`
 
-Raise `IncompatibleSeedsError` unless the seeds share a crease count *and* crease topology (the multiset of unordered endpoint segments). Crease ordering is irrelevant; the error reports the differing segments. This is the strict predicate; `initialize_population` does not require it — it completes differing topologies automatically (see `complete_topology`).
+Raise `IncompatibleSeedsError` unless the seeds share a crease count *and* crease topology (the multiset of unordered endpoint segments). Crease ordering is irrelevant; the error reports the differing segments. This is the strict predicate; `initialize_population` does not require it — differing pairs are bridged by a vertex morph (see `build_morph_plan`).
 
 ### `wrap_fold_angle(angle) -> float` · `interpolate_fold_angle(a, b, t) -> float`
 
 Wrap into `[−π, π]`; blend two fold angles along the shortest circular path. `t = 0` / `t = 1` return the inputs bit-exactly.
 
+### `MorphPlan`
+
+Reusable vertex correspondence between two seeds: `positions_a`, `positions_b` (`N × 2` matched coordinates), `edges`, `angles_a`, `angles_b`, plus `n_vertices`, `n_edges`, `n_passive_a`, `n_passive_b`. `plan.at(t)` returns a fresh `list[Crease]` with linear vertex motion and shortest-path angle blending for any finite `t`.
+
+### `build_morph_plan(seed_a, seed_b) -> MorphPlan` · `morph_interpolate(seed_a, seed_b, t) -> list[Crease]`
+
+Build a vertex correspondence for **displaced / differently topologised** seeds. The sparser seed is padded by subdividing its longest creases at midpoint vertices (each half keeps the original fold angle), and edges present in only one seed become `0°` passive hinges; vertices are then matched (topologically when isomorphic, else min-cost bipartite assignment on `(x, y)` with the sheet corners pinned, using `scipy` when present and a deterministic greedy fallback otherwise), and the crease sets are unioned over the shared labels. If the union would create sliver faces, a shared well-conditioned template is used with its coordinates warped into each seed's frame instead. Never raises for topology, never blanks a seed, deterministic, and never mutates the inputs. `morph_interpolate` is `build_morph_plan(...).at(t)`.
+
 ### `edit_interpolate(a, b, t, *, name_a=None, name_b=None) -> list[Crease]`
 
-Interpolate two compatible crease lists at `t ∈ [0, 1]`. Endpoints are blended per shared vertex, angles via shortest path. Returns fresh `Crease` objects.
+Interpolate two crease lists at `t ∈ [0, 1]`. `t = 0` / `t = 1` return the seeds bit-exactly. Compatible pairs blend endpoints per shared vertex and angles via the shortest path; incompatible pairs use `build_morph_plan`. Returns fresh `Crease` objects.
 
 ### `interpolate_seeds(seeds, position, segment) -> list[Crease]`
 
@@ -141,11 +149,11 @@ Interpolate along the seed chain with a global `position` (e.g. `1.5` = halfway 
 
 ### `complete_topology(seeds, *, min_face_angle_deg=10.0, projection_radius=0.06) -> tuple[list[SeedPattern], list[Crease], list[str]]`
 
-Graft seeds of **different topologies** onto one shared crease template so they become interpolatable. Tries, in order: **exact union** (lossless — union of all segments split at crossings, used when it tiles with faces no sharper than `min_face_angle_deg`) then **dominant projection** (the richest well-conditioned seed becomes the template; others are projected onto it by `cos(Δθ)`-weighted edge pooling within `projection_radius`). Returns `(completed_seeds, template, path)` where `path` is `["exact_union"]`, `["dominant_projection"]`, or `[]` when the inputs were already compatible (returned untouched). Deterministic; never mutates inputs; raises `IncompatibleSeedsError` only if the seeds cannot be united *and* none tiles on its own.
+Complete seeds of **different topologies** onto one shared crease template so they become interpolatable. Tries, in order: **exact union** (lossless — union of all segments split at crossings, used when it tiles with faces no sharper than `min_face_angle_deg`) then **dominant projection** (the richest well-conditioned seed becomes the template; others are projected onto it by `cos(Δθ)`-weighted edge pooling within `projection_radius`). Returns `(completed_seeds, template, path)` where `path` is `["exact_union"]`, `["dominant_projection"]`, or `[]` when the inputs were already compatible (returned untouched). Still public, but `build_morph_plan` is the entry point used by population initialization; it draws on this completion for its warped-template fallback. Deterministic; never mutates inputs; raises `IncompatibleSeedsError` only if the seeds cannot be united *and* none tiles on its own.
 
 ### `initialize_population(seeds, population_size, samples_per_segment=None, allow_duplicates=False, *, seed_name_prefix="seed") -> InitialPopulation`
 
-Build a deterministic population from seeds given as `SeedPattern`s, JSON paths, or raw crease lists. If neighbouring seeds have different topologies they are completed automatically via `complete_topology` (never a random fallback, never a topology-mismatch raise for well-formed seeds). `InitialPopulation` has `.population` (`list[list[Crease]]`), `.provenance` (index-aligned records with `individual_id`, `origin`, `seed_a`, `seed_b`, `t`, `segment`, `n_creases`, `crease_hash`), `.seeds`, `.config`, `len()`, indexing, and `.summary()`. `.config` reports `topology_padded`, `completion_path` and `n_template_creases`.
+Build a deterministic population from seeds given as `SeedPattern`s, JSON paths, or raw crease lists. If a neighbouring pair is incompatible (displaced vertices or different crease sets) it is bridged by one `build_morph_plan` per segment, so coordinates and angles both interpolate (never a random fallback, never a topology-mismatch raise for well-formed seeds). `InitialPopulation` has `.population` (`list[list[Crease]]`), `.provenance` (index-aligned records with `individual_id`, `origin`, `seed_a`, `seed_b`, `t`, `segment`, `n_creases`, `crease_hash`), `.seeds`, `.config`, `len()`, indexing, and `.summary()`. `.config` reports `topology_padded`, `completion_path` (`["vertex_morph"]` or `[]`) and `n_template_creases` (shared morph edges).
 
 ### `SeedError`, `IncompatibleSeedsError`
 
@@ -155,7 +163,7 @@ Build a deterministic population from seeds given as `SeedPattern`s, JSON paths,
 
 ### `plot_creases(creases, ax=None, *, pat=None, title=None, show_angles=False, show_face_numbers=False, show_loop_edges=False, fix_axes=False, legend=False) -> matplotlib.axes.Axes`
 
-Draw a crease pattern onto a supplied axis (`ax=None` creates and returns a new one). This is the composable primitive behind `plot_pattern`: with an axis you can lay several patterns out in one grid, e.g. a whole population. Style is fixed to the reference plot (light-grey sheet, mountain = crimson dashed, valley = royalblue dash-dot); the overlays are opt-in. `fix_axes=True` applies the reference `[-0.05S, 1.05S]` limits, equal aspect and hides the frame.
+Draw a crease pattern onto a supplied axis (`ax=None` creates and returns a new one). This is the composable primitive behind `plot_pattern`: with an axis you can lay several patterns out in one grid, e.g. a whole population. Style is fixed to the reference plot (light-grey sheet, mountain = crimson dashed, valley = royalblue dash-dot, passive `0°` hinges = faint grey dotted); the overlays are opt-in, and `legend=True` adds a `Passive (0°)` key only when such hinges are present. `fix_axes=True` applies the reference `[-0.05S, 1.05S]` limits, equal aspect and hides the frame.
 
 ### `plot_pattern(creases, pat=None) -> None`
 

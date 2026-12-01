@@ -5,6 +5,7 @@ Reference-style line plot of a crease pattern:
 - Background sheet rectangle (0,0)-(S,S), light gray fill, black edge
 - Mountain folds (angle < 0): crimson dashed lines
 - Valley folds (angle > 0): royal blue dash-dot lines
+- Passive hinges (angle = 0): faint grey dotted lines (morph bridges)
 - Each crease labelled with its fold angle in degrees at its midpoint
 - Face indices drawn in gray at each polygon's representative point
 - Loop edges marked with black "x" at their midpoints
@@ -83,15 +84,31 @@ def plot_creases(
 
     ax.add_patch(Rectangle((0, 0), S, S, fc="#f4f4f4", ec="k", lw=2))
 
+    has_passive = False
     for c in creases:
+        passive = abs(c.angle) <= 1e-12
         valley = c.angle > 0
-        ax.plot(
-            [c.p1[0], c.p2[0]],
-            [c.p1[1], c.p2[1]],
-            color="royalblue" if valley else "crimson",
-            ls="-." if valley else "--",
-            lw=2.5,
-        )
+        if passive:
+            # Passive hinges carry a structural edge but no fold.  Draw them
+            # faintly so the moving geometry is visible without competing with
+            # the mountain/valley folds that are actually fading.
+            has_passive = True
+            ax.plot(
+                [c.p1[0], c.p2[0]],
+                [c.p1[1], c.p2[1]],
+                color="0.55",
+                ls=":",
+                lw=0.9,
+                alpha=0.7,
+            )
+        else:
+            ax.plot(
+                [c.p1[0], c.p2[0]],
+                [c.p1[1], c.p2[1]],
+                color="royalblue" if valley else "crimson",
+                ls="-." if valley else "--",
+                lw=2.5,
+            )
         if show_angles:
             m = ((c.p1[0] + c.p2[0]) / 2, (c.p1[1] + c.p2[1]) / 2)
             ax.text(
@@ -121,13 +138,16 @@ def plot_creases(
                 )
 
     if legend:
+        handles = [
+            Line2D([], [], color="crimson", ls="--", label="Mountain"),
+            Line2D([], [], color="royalblue", ls="-.", label="Valley"),
+        ]
+        if has_passive:
+            handles.append(Line2D([], [], color="0.55", ls=":", lw=0.9, alpha=0.7, label="Passive (0°)"))
         ax.legend(
-            handles=[
-                Line2D([], [], color="crimson", ls="--", label="Mountain"),
-                Line2D([], [], color="royalblue", ls="-.", label="Valley"),
-            ],
+            handles=handles,
             loc="lower center",
-            ncol=2,
+            ncol=len(handles),
             bbox_to_anchor=(0.5, -0.12),
         )
 

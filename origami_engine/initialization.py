@@ -13,16 +13,24 @@ Pipeline
    validates each with the same JSON Schema used by
    :func:`origami_engine.load_creases_from_json`, and checks that every seed
    tiles the sheet.
-2. :func:`check_compatible` verifies that a pair of seeds share the same
-   crease count *and* crease topology.  Angles are interpolated along the
-   shortest path on the circle (period ``2*pi``).
-3. :func:`initialize_population` builds the GA starting population: every
+2. :func:`check_compatible` reports whether a pair of seeds share the same
+   crease count *and* the exact same crease segments (a strict, topology-only
+   predicate).
+3. :func:`edit_interpolate` blends two seeds: compatible seeds blend per
+   crease, while seeds with displaced vertices or different connectivity are
+   morphed through a shared *vertex correspondence* (:func:`build_morph_plan`),
+   so both the 2-D vertex coordinates and the signed fold angles move with
+   ``t``.  Unequal vertex counts are resolved by subdividing the sparser
+   seed's longest creases into collinear pieces (each keeping the original
+   fold angle); edges one seed does not have become 0-degree passive hinges.
+4. :func:`initialize_population` builds the GA starting population: every
    original seed exactly once, plus interpolated individuals distributed
    evenly across the neighbouring seed segments, with provenance metadata.
 
 Interpolation is deterministic and does not fall back to random
-initialization; incompatible seeds raise :class:`IncompatibleSeedsError` with
-an explicit reason.
+initialization.  Differing topologies are never an error: they are bridged by
+vertex correspondence instead of by freezing both seeds onto one static
+template.
 
 Example
 -------
@@ -44,6 +52,12 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+
+try:  # scipy is strongly recommended but optional; a deterministic greedy
+    # assignment keeps the package usable without it.
+    from scipy.optimize import linear_sum_assignment as _linear_sum_assignment
+except Exception:  # noqa: BLE001 - broad catch: any import failure is non-fatal
+    _linear_sum_assignment = None  # type: ignore[assignment]
 
 from .constants import MAX_FOLD, S
 from .geometry import build_pattern
@@ -231,6 +245,596 @@ def interpolate_fold_angle(angle_a: float, angle_b: float, t: float) -> float:
     return wrap_fold_angle(a + t * delta)
 
 
+# ---------------------------------------------------------------------------
+# Vertex correspondence & coordinate morphing
+# ---------------------------------------------------------------------------
+
+# The four corners of the S x S sheet.  When both seeds contain a vertex at a
+# corner, that pairing is pinned so the outline of the sheet never turns
+# inside out during the morph.
+_SHEET_CORNERS: tuple[tuple[float, float], ...] = ((0.0, 0.0), (S, 0.0), (0.0, S), (S, S))
+
+# Cut fractions tried when subdividing a long crease to pad a sparse seed.
+# Several fractions are offered so a seed whose edge midpoints are already
+# vertices can still gain a new passive hinge.
+_CUT_FRACTIONS: tuple[float, ...] = (0.5, 1 / 3, 2 / 3, 1 / 4, 3 / 4, 1 / 5, 2 / 5, 3 / 5, 4 / 5)
+
+
+@dataclass(frozen=True, eq=False)
+class MorphPlan:
+    """A shared vertex correspondence between two seeds and its edge angles.
+
+    Every vertex ``k`` has an ``A`` position and a ``B`` position, and every
+    edge ``(i, j)`` has an ``A`` angle and a ``B`` angle (``0`` when the seed
+    has no fold there, which makes it a passive hinge).  :meth:`at` moves the
+    positions linearly and the angles along the shortest circular path, so
+    intermediate patterns slide *and* fade.
+
+    The plan is immutable and can be reused for every ``t`` on a segment.
+    """
+
+    positions_a: np.ndarray
+    positions_b: np.ndarray
+    edges: tuple[tuple[int, int], ...]
+    angles_a: tuple[float, ...]
+    angles_b: tuple[float, ...]
+
+    @property
+    def n_vertices(self) -> int:
+        """Number of matched vertices (equal in both seeds)."""
+        return int(self.positions_a.shape[0])
+
+    @property
+    def n_edges(self) -> int:
+        """Number of shared edges, including 0-degree passive hinges."""
+        return len(self.edges)
+
+    @property
+    def n_passive_a(self) -> int:
+        """Edges that are passive (0 degrees) at ``t = 0``."""
+        return sum(1 for a in self.angles_a if abs(a) <= _ANGLE_EPS)
+
+    @property
+    def n_passive_b(self) -> int:
+        """Edges that are passive (0 degrees) at ``t = 1``."""
+        return sum(1 for b in self.angles_b if abs(b) <= _ANGLE_EPS)
+
+    def at(self, t: float) -> list[Crease]:
+        """Return the crease pattern at blend factor ``t``.
+
+        Vertex ``k`` moves linearly from ``positions_a[k]`` to
+        ``positions_b[k]`` while each edge's fold angle follows the shortest
+        circular path.  ``t = 0`` and ``t = 1`` reproduce the seeds' geometry
+        exactly (edges unique to the other seed are passive ``0``-degree
+        hinges, since the shared topology must hold at every ``t``).
+        """
+        t = float(t)
+        if not np.isfinite(t):
+            raise ValueError(f"interpolation parameter t must be finite, got {t!r}")
+        out: list[Crease] = []
+        for (i, j), angle_a, angle_b in zip(self.edges, self.angles_a, self.angles_b):
+            a1, a2 = self.positions_a[i], self.positions_a[j]
+            b1, b2 = self.positions_b[i], self.positions_b[j]
+            if t == 0.0:
+                p1 = (float(a1[0]), float(a1[1]))
+                p2 = (float(a2[0]), float(a2[1]))
+            elif t == 1.0:
+                p1 = (float(b1[0]), float(b1[1]))
+                p2 = (float(b2[0]), float(b2[1]))
+            else:
+                p1 = (float(a1[0] + t * (b1[0] - a1[0])), float(a1[1] + t * (b1[1] - a1[1])))
+                p2 = (float(a2[0] + t * (b2[0] - a2[0])), float(a2[1] + t * (b2[1] - a2[1])))
+            out.append(Crease(p1, p2, interpolate_fold_angle(float(angle_a), float(angle_b), t)))
+        return out
+
+
+def _unique_vertices(creases: Sequence[Crease]) -> list[tuple[float, float]]:
+    """Distinct crease endpoints, in first-seen order (deterministic)."""
+    seen: set[tuple[float, float]] = set()
+    out: list[tuple[float, float]] = []
+    for c in creases:
+        for point in (c.p1, c.p2):
+            key = _vertex_key(point)
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append((float(point[0]), float(point[1])))
+    return out
+
+
+def _vertex_lookup(vertices: Sequence[tuple[float, float]]) -> dict[tuple[float, float], int]:
+    """Map rounded vertex coordinates to their index (first occurrence wins)."""
+    lookup: dict[tuple[float, float], int] = {}
+    for index, point in enumerate(vertices):
+        lookup.setdefault(_vertex_key(point), index)
+    return lookup
+
+
+def _crease_length(crease: Crease) -> float:
+    return float(np.hypot(crease.p2[0] - crease.p1[0], crease.p2[1] - crease.p1[1]))
+
+
+def _pad_with_midpoints(creases: Sequence[Crease], target: int) -> list[Crease]:
+    """Subdivide the longest creases of ``creases`` until it has ``target`` vertices.
+
+    Each subdivision inserts a new vertex at a free fraction of the longest
+    crease and replaces the crease with two collinear pieces that keep the
+    original fold angle.  This pads a sparse seed *without* blanking it or
+    resampling it onto a synthetic grid.
+    """
+    working = [Crease(c.p1, c.p2, c.angle) for c in creases]
+    vertices = _unique_vertices(working)
+    attempts = 0
+    max_attempts = max(target * 8, 16)
+    while len(vertices) < target and attempts < max_attempts:
+        attempts += 1
+        occupied = {_vertex_key(point) for point in vertices}
+        order = sorted(range(len(working)), key=lambda idx: _crease_length(working[idx]), reverse=True)
+        cut: tuple[int, tuple[float, float]] | None = None
+        for index in order:
+            crease = working[index]
+            a = np.array(crease.p1, dtype=float)
+            b = np.array(crease.p2, dtype=float)
+            for fraction in _CUT_FRACTIONS:
+                candidate = a + fraction * (b - a)
+                point = (float(candidate[0]), float(candidate[1]))
+                if _vertex_key(point) in occupied:
+                    continue
+                if _point_on_segment(candidate, a, b):
+                    cut = (index, point)
+                    break
+            if cut is not None:
+                break
+        if cut is None:
+            break
+        index, point = cut
+        crease = working.pop(index)
+        working.insert(index, Crease(crease.p1, point, crease.angle))
+        working.insert(index + 1, Crease(point, crease.p2, crease.angle))
+        vertices = _unique_vertices(working)
+    return working
+
+
+def _assign_square(cost: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Minimum-cost square assignment, via scipy when available.
+
+    Falls back to a deterministic greedy pairing (sort all pairs by cost) so
+    the module keeps working in an environment without scipy.
+    """
+    n = int(cost.shape[0])
+    if n == 0:
+        return np.empty(0, dtype=int), np.empty(0, dtype=int)
+    if _linear_sum_assignment is not None:
+        matched_rows, matched_cols = _linear_sum_assignment(cost)
+        return np.asarray(matched_rows, dtype=int), np.asarray(matched_cols, dtype=int)
+    triples = sorted((float(cost[i, j]), i, j) for i in range(n) for j in range(n))
+    used_rows: set[int] = set()
+    used_cols: set[int] = set()
+    rows: list[int] = []
+    cols: list[int] = []
+    for _, i, j in triples:
+        if i in used_rows or j in used_cols:
+            continue
+        used_rows.add(i)
+        used_cols.add(j)
+        rows.append(i)
+        cols.append(j)
+    return np.asarray(rows, dtype=int), np.asarray(cols, dtype=int)
+
+
+def _assign_cost(cost: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Minimum-cost (possibly rectangular) assignment.
+
+    Uses ``scipy.optimize.linear_sum_assignment`` when scipy is importable and
+    otherwise a deterministic greedy pairing over globally sorted costs.
+    """
+    n_rows, n_cols = int(cost.shape[0]), int(cost.shape[1])
+    if n_rows == 0 or n_cols == 0:
+        return np.empty(0, dtype=int), np.empty(0, dtype=int)
+    if _linear_sum_assignment is not None:
+        matched_rows, matched_cols = _linear_sum_assignment(cost)
+        return np.asarray(matched_rows, dtype=int), np.asarray(matched_cols, dtype=int)
+    limit = min(n_rows, n_cols)
+    triples = sorted((float(cost[i, j]), i, j) for i in range(n_rows) for j in range(n_cols))
+    used_rows: set[int] = set()
+    used_cols: set[int] = set()
+    rows: list[int] = []
+    cols: list[int] = []
+    for _, i, j in triples:
+        if i in used_rows or j in used_cols:
+            continue
+        used_rows.add(i)
+        used_cols.add(j)
+        rows.append(i)
+        cols.append(j)
+        if len(rows) == limit:
+            break
+    return np.asarray(rows, dtype=int), np.asarray(cols, dtype=int)
+
+
+def _nearest_exact(vertices: np.ndarray, point: tuple[float, float], tol: float = 1e-6) -> int | None:
+    """Index of the vertex exactly at ``point`` (within ``tol``), or ``None``."""
+    if len(vertices) == 0:
+        return None
+    distances = np.hypot(vertices[:, 0] - point[0], vertices[:, 1] - point[1])
+    index = int(np.argmin(distances))
+    return index if float(distances[index]) <= tol else None
+
+
+def _match_vertices(positions_a: np.ndarray, positions_b: np.ndarray) -> list[int]:
+    """Bijection from seed-B vertices to seed-A vertices, minimising travel.
+
+    Sheet corners present in both seeds are pinned first; the remaining
+    vertices are matched with :func:`_assign_square` on squared Euclidean
+    distance (``scipy.optimize.linear_sum_assignment`` when scipy is
+    installed).  The result is deterministic.
+    """
+    n = int(positions_a.shape[0])
+    pairs: dict[int, int] = {}  # B index -> A index
+    used_a: set[int] = set()
+    for corner in _SHEET_CORNERS:
+        a_index = _nearest_exact(positions_a, corner)
+        b_index = _nearest_exact(positions_b, corner)
+        if a_index is None or b_index is None:
+            continue
+        if a_index in used_a or b_index in pairs:
+            continue
+        pairs[b_index] = a_index
+        used_a.add(a_index)
+
+    free_a = [i for i in range(n) if i not in used_a]
+    free_b = [j for j in range(n) if j not in pairs]
+    if free_a and free_b:
+        sub = np.array(
+            [[float(np.sum((positions_a[i] - positions_b[j]) ** 2)) for j in free_b] for i in free_a],
+            dtype=float,
+        )
+        rows, cols = _assign_square(sub)
+        for row, col in zip(rows, cols):
+            pairs[free_b[int(col)]] = free_a[int(row)]
+
+    # Defensive completion for any vertex the assignment could not place.
+    remaining_a = [i for i in range(n) if i not in pairs.values()]
+    for j in range(n):
+        if j in pairs or not remaining_a:
+            continue
+        best = min(remaining_a, key=lambda i: float(np.sum((positions_a[i] - positions_b[j]) ** 2)))
+        pairs[j] = best
+        remaining_a.remove(best)
+    return [pairs[j] for j in range(n)]
+
+
+def _labelled_edges(
+    creases: Sequence[Crease],
+    lookup: dict[tuple[float, float], int],
+    positions: Sequence[tuple[float, float]],
+    labels: Sequence[int],
+) -> list[tuple[int, int, float]]:
+    """Express a seed's creases as edges over shared vertex labels.
+
+    Each crease is split at any shared vertex that lies strictly inside it in
+    *this seed's* frame, so T-junctions never leave an edge passing through a
+    matched vertex.
+    """
+    edges: list[tuple[int, int, float]] = []
+    for crease in creases:
+        start = lookup.get(_vertex_key(crease.p1))
+        end = lookup.get(_vertex_key(crease.p2))
+        if start is None or end is None:
+            continue
+        i, j = labels[start], labels[end]
+        if i == j:
+            continue
+        a = np.array(crease.p1, dtype=float)
+        b = np.array(crease.p2, dtype=float)
+        direction = b - a
+        length_sq = float(np.dot(direction, direction))
+        if length_sq == 0.0:
+            continue
+        cuts: list[tuple[float, int]] = []
+        for k, point in enumerate(positions):
+            label = labels[k]
+            if label == i or label == j:
+                continue
+            p = np.asarray(point, dtype=float)
+            if not _point_on_segment(p, a, b):
+                continue
+            cuts.append((float(np.dot(p - a, direction) / length_sq), label))
+        cuts.sort(key=lambda item: (item[0], item[1]))
+        sequence = [i]
+        for _, label in cuts:
+            if label != sequence[-1]:
+                sequence.append(label)
+        if sequence[-1] != j:
+            sequence.append(j)
+        for u, v in pairwise(sequence):
+            if u != v:
+                edges.append((u, v, float(crease.angle)))
+    return edges
+
+
+def _edge_angle_map(edges: Sequence[tuple[int, int, float]]) -> dict[tuple[int, int], float]:
+    """Collapse oriented edges to an unordered ``(i, j) -> angle`` map."""
+    out: dict[tuple[int, int], float] = {}
+    for i, j, angle in edges:
+        key = (i, j) if i < j else (j, i)
+        # A duplicated line carries two folds; keep the stronger one.
+        if key not in out or abs(angle) > abs(out[key]):
+            out[key] = angle
+    return out
+
+
+# Blend factors used to check that a morph stays a valid tiling.  A candidate
+# topology that produces sliver faces is rejected in favour of the dominant
+# template warp below.
+_MORPH_VALIDATION_TS: tuple[float, ...] = (0.1, 0.2, 0.35, 0.5, 0.65, 0.8, 0.9)
+
+
+def _match_sets(reference: np.ndarray, other: np.ndarray) -> dict[int, int]:
+    """Match template vertices to distinct seed vertices, minimising travel.
+
+    The polygon corners are pinned by a large negative cost so the sheet
+    outline can never be matched across itself.  Works for unequal counts: the
+    shorter side is matched exhaustively.
+    """
+    n_ref, n_other = int(reference.shape[0]), int(other.shape[0])
+    if n_ref == 0 or n_other == 0:
+        return {}
+    cost = np.empty((n_ref, n_other), dtype=float)
+    for i in range(n_ref):
+        delta = other - reference[i]
+        cost[i] = np.sum(delta * delta, axis=1)
+    for corner in _SHEET_CORNERS:
+        ref_index = _nearest_exact(reference, corner)
+        other_index = _nearest_exact(other, corner)
+        if ref_index is not None and other_index is not None:
+            cost[ref_index, other_index] -= 1e6
+    rows, cols = _assign_cost(cost)
+    return {int(r): int(c) for r, c in zip(rows, cols)}
+
+
+def _warp_positions(template_positions: np.ndarray, seed_creases: Sequence[Crease]) -> np.ndarray:
+    """Map static template vertices into one seed's own coordinate frame.
+
+    Vertices that have a direct counterpart in the seed take that counterpart's
+    position exactly; every other template vertex is displaced by an
+    inverse-distance-weighted average of the matched displacements.  The
+    dominant seed (whose own vertices generated the template) therefore keeps
+    its exact geometry, while another seed pulls the whole template towards its
+    own displaced vertices instead of freezing it on the dominant frame.
+    """
+    reference = np.asarray(template_positions, dtype=float)
+    seed_vertices = _unique_vertices(seed_creases)
+    other = np.asarray(seed_vertices, dtype=float)
+    if reference.size == 0 or other.size == 0:
+        return reference.copy()
+    matches = _match_sets(reference, other)
+    if not matches:
+        return reference.copy()
+
+    out = reference.copy()
+    ref_indices = list(matches)
+    other_indices = list(matches.values())
+    anchored = reference[ref_indices]
+    targets = other[other_indices]
+    displacement = targets - anchored
+    for index in range(len(reference)):
+        if index in matches:
+            out[index] = targets[ref_indices.index(index)]
+            continue
+        delta = targets - reference[index]
+        distance_sq = np.sum(delta * delta, axis=1) + 1e-8
+        weights = 1.0 / distance_sq
+        out[index] = reference[index] + (weights[:, None] * displacement).sum(axis=0) / weights.sum()
+    return out
+
+
+def _plan_from_template(
+    template: Sequence[Crease],
+    aligned_a: Sequence[Crease],
+    aligned_b: Sequence[Crease],
+    seed_a: Sequence[Crease],
+    seed_b: Sequence[Crease],
+) -> MorphPlan | None:
+    """Turn a shared template + per-seed angle maps into a warped morph plan."""
+    if not template:
+        return None
+    vertices = _unique_vertices(template)
+    lookup = _vertex_lookup(vertices)
+    edges: list[tuple[int, int]] = []
+    angles_a: list[float] = []
+    angles_b: list[float] = []
+    for origin, first, second in zip(template, aligned_a, aligned_b):
+        start = lookup.get(_vertex_key(origin.p1))
+        end = lookup.get(_vertex_key(origin.p2))
+        if start is None or end is None or start == end:
+            continue
+        edges.append((start, end))
+        angles_a.append(float(first.angle))
+        angles_b.append(float(second.angle))
+    if not edges:
+        return None
+    reference = np.asarray(vertices, dtype=float)
+    return MorphPlan(
+        positions_a=_warp_positions(reference, seed_a),
+        positions_b=_warp_positions(reference, seed_b),
+        edges=tuple(edges),
+        angles_a=tuple(angles_a),
+        angles_b=tuple(angles_b),
+    )
+
+
+def _simplest_template(seed_a: Sequence[Crease], seed_b: Sequence[Crease]) -> list[Crease] | None:
+    """The sparsest seed's split template that still tiles the sheet cleanly.
+
+    Warping the *simplest* topology onto a more complex seed is far more stable
+    than warping a dense free-form mesh, because the warp is close to a
+    vertex bijection.
+    """
+    best: list[Crease] | None = None
+    for creases in (seed_a, seed_b):
+        template = _template_from(_split_segments(list(creases)))
+        if not build_pattern(template).valid:
+            continue
+        if best is None or len(template) < len(best):
+            best = template
+    return best
+
+
+def _template_morph_plan(seed_a: Sequence[Crease], seed_b: Sequence[Crease]) -> MorphPlan | None:
+    """Coordinate-morphing plan on a shared, well-conditioned template.
+
+    Fallback for pairs whose label union has sliver faces (for example a
+    free-form fold pattern against a lattice).  Two shared topologies are
+    tried -- the dominant seed's split template and the *simplest* seed's split
+    template -- each carrying a per-seed fold angle on every template edge
+    (exact for the source seed, orientation-pooled for the other).  The static
+    template coordinates are then replaced by a per-seed vertex warp
+    (:func:`_warp_positions`), so the geometry moves with ``t`` and neither end
+    collapses to a blank sheet.
+    """
+    candidates: list[tuple[Sequence[Crease], Sequence[Crease], Sequence[Crease]]] = []
+
+    try:
+        completed, template, _path = complete_topology([list(seed_a), list(seed_b)])
+    except IncompatibleSeedsError:
+        completed, template = [], []
+    if template:
+        candidates.append((template, completed[0].creases, completed[1].creases))
+
+    simple = _simplest_template(seed_a, seed_b)
+    if simple is not None:
+        aligned_a = _project_onto_template(seed_a, simple)
+        aligned_b = _project_onto_template(seed_b, simple)
+        candidates.append((simple, aligned_a, aligned_b))
+
+    best: MorphPlan | None = None
+    best_invalid = 1 << 30
+    for cand_template, cand_a, cand_b in candidates:
+        plan = _plan_from_template(cand_template, cand_a, cand_b, seed_a, seed_b)
+        if plan is None:
+            continue
+        invalid = _invalid_sample_count(plan)
+        if invalid < best_invalid:
+            best = plan
+            best_invalid = invalid
+        if invalid == 0:
+            break
+    return best
+
+
+def _invalid_sample_count(plan: MorphPlan) -> int:
+    """Number of sampled blend factors whose geometry is not a valid tiling."""
+    return sum(1 for t in _MORPH_VALIDATION_TS if not build_pattern(plan.at(t)).valid)
+
+
+def build_morph_plan(seed_a: Sequence[Crease], seed_b: Sequence[Crease]) -> MorphPlan:
+    """Build a shared vertex correspondence between two (possibly different) seeds.
+
+    The algorithm never raises for topology differences:
+
+    1. Take the distinct crease endpoints of both seeds.
+    2. Pad the sparser seed by subdividing its longest creases with passive
+       (0-degree) hinges until both have the same vertex count.
+    3. Match seed-B vertices to seed-A vertices, pinning the sheet corners,
+       with :func:`_match_vertices` (bipartite min-cost assignment).
+    4. Express both seeds' creases over the shared labels, splitting at
+       T-junction vertices, and union the edge sets.  Edges that a seed does
+       not have become passive ``0``-degree hinges in that seed.
+
+    The label union is used whenever it stays a valid tiling across the blend.
+    When two very different patterns (a free-form fold pattern and a lattice,
+    say) would produce sliver faces, the plan falls back to a shared valid
+    template whose vertices are warped into each seed's own frame, so
+    coordinates still move and neither end is blank.
+
+    Parameters
+    ----------
+    seed_a, seed_b:
+        Crease sequences.  They may share topology (fast path) or be as
+        different as a free-form crease pattern and a lattice.
+
+    Returns
+    -------
+    MorphPlan
+        Reusable correspondence; call :meth:`MorphPlan.at` for any ``t``.
+    """
+    a = [c if isinstance(c, Crease) else Crease(**c) for c in seed_a]  # type: ignore[misc]
+    b = [c if isinstance(c, Crease) else Crease(**c) for c in seed_b]  # type: ignore[misc]
+
+    target = max(len(_unique_vertices(a)), len(_unique_vertices(b)))
+    if len(_unique_vertices(a)) < target:
+        a = _pad_with_midpoints(a, target)
+    if len(_unique_vertices(b)) < target:
+        b = _pad_with_midpoints(b, target)
+
+    vertices_a = _unique_vertices(a)
+    vertices_b = _unique_vertices(b)
+    # ``_pad_with_midpoints`` is guaranteed to add a vertex whenever a free cut
+    # point exists; duplicate positions are a last-resort way to keep the
+    # bijection total (they are never referenced by an edge).
+    while len(vertices_a) < len(vertices_b):
+        vertices_a.append(vertices_a[-1])
+    while len(vertices_b) < len(vertices_a):
+        vertices_b.append(vertices_b[-1])
+
+    positions_a = np.asarray(vertices_a, dtype=float)
+    positions_b_by_vertex = np.asarray(vertices_b, dtype=float)
+    permutation = _match_vertices(positions_a, positions_b_by_vertex)  # B index -> A label
+
+    # Re-index the B positions by the shared label.
+    positions_b = np.empty_like(positions_a)
+    for b_index, label in enumerate(permutation):
+        positions_b[label] = positions_b_by_vertex[b_index]
+
+    edges_a = _labelled_edges(a, _vertex_lookup(vertices_a), vertices_a, list(range(len(vertices_a))))
+    edges_b = _labelled_edges(b, _vertex_lookup(vertices_b), vertices_b, permutation)
+
+    angles_a = _edge_angle_map(edges_a)
+    angles_b = _edge_angle_map(edges_b)
+    edge_keys: list[tuple[int, int]] = list(angles_a)
+    seen = set(edge_keys)
+    for key in angles_b:
+        if key not in seen:
+            edge_keys.append(key)
+            seen.add(key)
+
+    # Drop only truly degenerate edges (both seeds collapse the edge to a point).
+    kept = []
+    for i, j in edge_keys:
+        if np.array_equal(positions_a[i], positions_a[j]) and np.array_equal(positions_b[i], positions_b[j]):
+            continue
+        kept.append((i, j))
+
+    union_plan = MorphPlan(
+        positions_a=positions_a,
+        positions_b=positions_b,
+        edges=tuple(kept),
+        angles_a=tuple(angles_a.get(key, 0.0) for key in kept),
+        angles_b=tuple(angles_b.get(key, 0.0) for key in kept),
+    )
+
+    union_invalid = _invalid_sample_count(union_plan)
+    if union_invalid == 0:
+        return union_plan
+
+    fallback = _template_morph_plan(seed_a, seed_b)
+    if fallback is not None and _invalid_sample_count(fallback) <= union_invalid:
+        return fallback
+    return union_plan
+
+
+def morph_interpolate(seed_a: Sequence[Crease], seed_b: Sequence[Crease], t: float) -> list[Crease]:
+    """Interpolate two seeds by matching vertices and moving their coordinates.
+
+    Unlike :func:`edit_interpolate`, this always builds a vertex
+    correspondence and returns the shared morph topology, even at ``t = 0`` /
+    ``t = 1`` (where edges unique to the *other* seed appear as passive
+    ``0``-degree hinges).
+    """
+    return build_morph_plan(seed_a, seed_b).at(float(t))
+
+
 def _vertex_key(point: Sequence[float]) -> tuple[float, float]:
     # ``x + 0.0`` turns -0.0 into 0.0: ``round(-0.0) == -0.0`` and
     # ``-0.0 < 0.0`` is False, which would otherwise make tuple ordering
@@ -345,7 +949,7 @@ def _split_segments(creases: Sequence[Crease]) -> list[tuple[np.ndarray, np.ndar
     return out
 
 
-def _point_on_segment(point: Sequence[float], a: np.ndarray, b: np.ndarray) -> bool:
+def _point_on_segment(point: np.ndarray | Sequence[float], a: np.ndarray, b: np.ndarray) -> bool:
     """True when ``point`` lies strictly on the open segment ``a``-``b``.
 
     Strictness matters: the template is a *planar subdivision*, so nothing can
@@ -654,17 +1258,20 @@ def edit_interpolate(
     name_a: str = "A",
     name_b: str = "B",
 ) -> list[Crease]:
-    """Interpolate between two compatible seeds at parameter ``t`` in ``[0, 1]``.
+    """Interpolate between two seeds at parameter ``t`` in ``[0, 1]``.
 
-    Each crease is matched by endpoint topology (order-independent), its fold
-    angle is interpolated along the shortest circular path, and its two
-    endpoints are blended linearly.  Endpoint coordinates are *shared vertices*
-    in these patterns, so blending them per-vertex keeps the sheet tiling.
+    Compatible seeds (identical crease segments) are matched per crease: the
+    fold angle follows the shortest circular path and the endpoints are blended.
+    Seeds with displaced vertices or different connectivity are instead morphed
+    through a shared *vertex correspondence* (:func:`build_morph_plan`): both
+    the 2-D vertex coordinates and the fold angles move with ``t``, and edges
+    unique to one seed become passive ``0``-degree hinges.  The pair is never
+    rejected because of topology.
 
     Parameters
     ----------
     seed_a, seed_b:
-        Compatible crease patterns (see :func:`check_compatible`).
+        Crease patterns.  They may differ in topology or vertex positions.
     t:
         Blend factor. ``0`` reproduces ``seed_a`` and ``1`` reproduces
         ``seed_b`` exactly (same order as ``seed_a``).
@@ -672,12 +1279,23 @@ def edit_interpolate(
     Returns
     -------
     list[Crease]
-        A fresh list of fresh ``Crease`` objects, ordered like ``seed_a``.
+        A fresh list of fresh ``Crease`` objects.  For compatible seeds the
+        order matches ``seed_a``; for a morph it is the shared edge order of
+        the correspondence.
     """
     t = float(t)
     if not np.isfinite(t):
         raise ValueError(f"interpolation parameter t must be finite, got {t!r}")
-    check_compatible(seed_a, seed_b)
+    # ``t = 0`` always reproduces ``seed_a`` bit-for-bit, in its own order.
+    if t == 0.0:
+        return [Crease(c.p1, c.p2, c.angle) for c in seed_a]
+
+    # Displaced vertices / different connectivity: morph through a shared
+    # vertex correspondence instead of rejecting the pair or freezing it.
+    if not check_compatible_pair(seed_a, seed_b):
+        if t == 1.0:
+            return [Crease(c.p1, c.p2, c.angle) for c in seed_b]
+        return build_morph_plan(seed_a, seed_b).at(t)
 
     by_key: dict[tuple[tuple[float, float], tuple[float, float]], list[Crease]] = {}
     for c_b in seed_b:
@@ -841,8 +1459,9 @@ def initialize_population(
     ----------
     seeds:
         Two or more seeds: :class:`SeedPattern` objects, JSON paths, or raw
-        crease lists.  Every pair of neighbours must be compatible
-        (see :func:`check_compatible`).
+        crease lists.  Neighbouring seeds may have different topology or
+        displaced vertices; they are morphed through a vertex correspondence
+        (:func:`build_morph_plan`) rather than rejected.
     population_size:
         Total number of individuals, including the seeds.  Must be at least
         ``len(seeds)``; extra room goes to the interpolated individuals.
@@ -860,8 +1479,6 @@ def initialize_population(
     ------
     SeedError
         If fewer than two seeds are supplied or ``population_size`` is too small.
-    IncompatibleSeedsError
-        If two neighbouring seeds cannot be interpolated.
     ValueError
         On inconsistent sizing or accidental duplicate individuals.
     """
@@ -893,20 +1510,17 @@ def initialize_population(
     n_seeds = len(seed_list)
     n_segments = n_seeds - 1
 
-    # Seeds may legitimately have different crease topologies: graft them onto
-    # one shared template (extra segments become 0-degree folds) so the chain
-    # interpolates segment-by-segment without ever pairing creases by index.
+    # Seeds may legitimately differ in topology or vertex positions.  Each
+    # neighbouring pair gets a vertex correspondence so both coordinates and
+    # fold angles move with t; no static template freezes the geometry.
     topology_padded = False
+    plans: dict[int, MorphPlan] = {}
     for k in range(n_segments):
         if not check_compatible_pair(seed_list[k].creases, seed_list[k + 1].creases):
             topology_padded = True
-            break
-    template: list[Crease] | None = None
-    completion_path: list[str] = []
-    if topology_padded:
-        seed_list, template, completion_path = complete_topology(seed_list)
-        for k in range(n_segments):
-            check_compatible(seed_list[k], seed_list[k + 1])
+            plans[k] = build_morph_plan(seed_list[k].creases, seed_list[k + 1].creases)
+    completion_path: list[str] = ["vertex_morph"] if plans else []
+    n_template_creases = max((plan.n_edges for plan in plans.values()), default=None)
 
     if samples_per_segment is not None:
         if samples_per_segment < 1:
@@ -948,8 +1562,14 @@ def initialize_population(
 
     for k in range(n_segments):
         seed_a, seed_b = seed_list[k], seed_list[k + 1]
+        plan = plans.get(k)
         for local_t in _t_values(per_segment[k]):
-            creases = edit_interpolate(seed_a.creases, seed_b.creases, local_t, name_a=seed_a.name, name_b=seed_b.name)
+            if plan is not None:
+                creases = plan.at(local_t)
+            else:
+                creases = edit_interpolate(
+                    seed_a.creases, seed_b.creases, local_t, name_a=seed_a.name, name_b=seed_b.name
+                )
             digest = crease_hash(creases)
             if digest in seen_hashes and not allow_duplicates:
                 raise ValueError(
@@ -980,7 +1600,7 @@ def initialize_population(
         "seed_names": [s.name for s in seed_list],
         "strategy": "seed_interpolation",
         "topology_padded": topology_padded,
-        "n_template_creases": len(template) if template is not None else None,
+        "n_template_creases": n_template_creases,
         "completion_path": completion_path,
     }
     return InitialPopulation(population=population, provenance=provenance, seeds=list(seed_list), config=config)
@@ -989,8 +1609,10 @@ def initialize_population(
 __all__ = [
     "IncompatibleSeedsError",
     "InitialPopulation",
+    "MorphPlan",
     "SeedError",
     "SeedPattern",
+    "build_morph_plan",
     "check_compatible",
     "check_compatible_pair",
     "complete_topology",
@@ -1002,5 +1624,6 @@ __all__ = [
     "interpolate_seeds",
     "load_seed",
     "load_seeds",
+    "morph_interpolate",
     "wrap_fold_angle",
 ]

@@ -8,6 +8,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-01
+
+### Added
+- Vertex-correspondence morphing for seed interpolation:
+  `build_morph_plan(seed_a, seed_b)` matches vertices (topologically when
+  isomorphic, otherwise min-cost bipartite assignment with the sheet corners
+  pinned), pads the sparser seed by subdividing its longest creases at midpoint
+  vertices (keeping the original fold on both halves), and unions the crease
+  sets over the shared labels, with `0°` passive hinges for missing edges.
+  `MorphPlan.at(t)` blends **both vertex coordinates and signed fold angles**,
+  so intermediate patterns slide instead of freezing.
+  When the literal union would create sliver faces, a shared valid template is
+  used with its coordinates warped into each seed's own frame. Exported as
+  `MorphPlan`, `build_morph_plan`, and `morph_interpolate`.
+- `plot_creases` now draws passive `0°` hinges as faint grey dotted lines and
+  adds a `Passive (0°)` legend key only when they are present.
+
+### Changed
+- `initialize_population` bridges incompatible neighbours with one morph plan
+  per segment and reports `completion_path == ["vertex_morph"]` with
+  `n_template_creases` set to the shared edge count. Differing topology still
+  never raises, never blanks a seed, and never falls back to random.
+- The inspection notebook gains a vertex-morph section at `t = 0.14 … 0.86`
+  rendered with `plot_creases`.
+
 ## [1.3.0] - 2026-12-01
 
 ### Added
@@ -151,7 +176,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `experiments/` archive: `TIMELINE.md` and `prototype_notebooks.zip`
 - README badge row (CI, Python 3.10+, Apache-2.0, ruff, pre-commit, MuJoCo)
 
-[Unreleased]: https://github.com/ihsan31415/origami-engine/compare/1.3.0...HEAD
+[Unreleased]: https://github.com/ihsan31415/origami-engine/compare/1.4.0...HEAD
+[1.4.0]: https://github.com/ihsan31415/origami-engine/compare/1.3.0...1.4.0
 [1.3.0]: https://github.com/ihsan31415/origami-engine/compare/1.2.0...1.3.0
 [1.2.0]: https://github.com/ihsan31415/origami-engine/compare/1.1.0...1.2.0
 [1.1.0]: https://github.com/ihsan31415/origami-engine/compare/v1.0.0...1.1.0

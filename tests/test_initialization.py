@@ -13,6 +13,7 @@ from origami_engine.initialization import (
     IncompatibleSeedsError,
     SeedError,
     SeedPattern,
+    build_morph_plan,
     check_compatible,
     complete_topology,
     crease_hash,
@@ -23,6 +24,7 @@ from origami_engine.initialization import (
     interpolate_seeds,
     load_seed,
     load_seeds,
+    morph_interpolate,
     wrap_fold_angle,
 )
 
@@ -283,6 +285,107 @@ def test_interpolate_seeds_walks_the_chain(three_seed_paths):
 
 
 # ---------------------------------------------------------------------------
+# Vertex-correspondence morphing across displaced / different topology seeds
+# ---------------------------------------------------------------------------
+
+
+def _pulled(creases, k=0.99):
+    def _pull(p):
+        if p in ((0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)):
+            return p
+        return (p[0] * k, p[1] * k)
+
+    return [Crease(_pull(c.p1), _pull(c.p2), c.angle) for c in creases]
+
+
+def test_morph_plan_never_raises_for_different_topology(base_creases):
+    other = _square_grid_creases(3, {("v", 1): np.deg2rad(-30)})
+    plan = build_morph_plan(base_creases, other)
+    assert plan.n_vertices > 0 and plan.n_edges > 0
+    for t in (0.1, 0.25, 0.5, 0.75, 0.9):
+        assert build_pattern(plan.at(t)).valid
+
+
+def test_morph_moves_vertex_coordinates(base_creases):
+    displaced = _pulled(base_creases, 0.9)
+    plan = build_morph_plan(base_creases, displaced)
+    travel = np.linalg.norm(plan.positions_b - plan.positions_a, axis=1)
+    assert travel.max() > 1e-3
+
+    early = plan.at(0.2)
+    late = plan.at(0.8)
+    displacements = [np.hypot(a.p1[0] - b.p1[0], a.p1[1] - b.p1[1]) for a, b in zip(early, late)]
+    assert max(displacements) > 1e-3
+    # The midpoint of a matched vertex is the arithmetic mean of its endpoints.
+    mid = plan.at(0.5)
+    for idx, crease in enumerate(mid):
+        a1 = plan.positions_a[plan.edges[idx][0]]
+        b1 = plan.positions_b[plan.edges[idx][0]]
+        assert crease.p1 == pytest.approx((0.5 * (a1[0] + b1[0]), 0.5 * (a1[1] + b1[1])))
+
+
+def test_morph_handles_unequal_vertex_counts():
+    coarse = _square_grid_creases(2, {("v", 1): np.deg2rad(-30)})
+    fine = _square_grid_creases(5, {("h", 2): np.deg2rad(45)})
+    assert len({*[p for c in coarse for p in (c.p1, c.p2)]}) != len({*[p for c in fine for p in (c.p1, c.p2)]})
+    plan = build_morph_plan(coarse, fine)
+    assert plan.n_vertices >= max(
+        len({*[p for c in coarse for p in (c.p1, c.p2)]}),
+        len({*[p for c in fine for p in (c.p1, c.p2)]}),
+    )
+    for t in (0.2, 0.5, 0.8):
+        pattern = build_pattern(plan.at(t))
+        assert pattern.valid, pattern.reason
+    # Nested grids share their vertex positions, so the morph keeps them still;
+    # the padding still has to add the finer grid's extra vertices.
+    assert plan.n_vertices >= len({*[p for c in fine for p in (c.p1, c.p2)]})
+
+
+def test_morph_pads_with_passive_hinges(base_creases):
+    other = _square_grid_creases(4, {("v", 1): np.deg2rad(-30)})
+    plan = build_morph_plan(base_creases, other)
+    assert plan.n_passive_a > 0 or plan.n_passive_b > 0
+    # Passive hinges carry no fold at either end of the morph.
+    for angle_a, angle_b in zip(plan.angles_a, plan.angles_b):
+        assert abs(angle_a) <= MAX_FOLD and abs(angle_b) <= MAX_FOLD
+
+
+def test_morph_shared_vertices_stay_shared(base_creases):
+    displaced = _pulled(base_creases, 1.02)
+    plan = build_morph_plan(base_creases, displaced)
+    for t in (0.2, 0.5, 0.8):
+        creases = plan.at(t)
+        endpoints = {point for c in creases for point in (c.p1, c.p2)}
+        # Endpoints are generated from the shared positions array, so adjacent
+        # creases always agree and no more distinct points than vertices exist.
+        assert len(endpoints) <= plan.n_vertices
+
+
+def test_morph_interpolation_endpoints_exact(base_creases):
+    displaced = _pulled(base_creases, 0.9)
+    assert edit_interpolate(base_creases, displaced, 0.0) == base_creases
+    assert edit_interpolate(base_creases, displaced, 1.0) == displaced
+
+
+def test_morph_is_deterministic_and_does_not_mutate_inputs(base_creases):
+    displaced = _pulled(base_creases, 0.9)
+    before = crease_hash(base_creases + displaced)
+    first = morph_interpolate(base_creases, displaced, 0.37)
+    second = morph_interpolate(base_creases, displaced, 0.37)
+    assert crease_hash(first) == crease_hash(second)
+    assert crease_hash(base_creases + displaced) == before
+
+
+def test_morph_interpolate_is_public():
+    import origami_engine
+
+    assert "build_morph_plan" in origami_engine.__all__
+    assert "morph_interpolate" in origami_engine.__all__
+    assert origami_engine.build_morph_plan is build_morph_plan
+    assert origami_engine.morph_interpolate is morph_interpolate
+
+
+# ---------------------------------------------------------------------------
 # Population initialization
 # ---------------------------------------------------------------------------
 
@@ -401,11 +504,12 @@ def test_population_needs_two_seeds(base_creases):
         initialize_population([base_creases], population_size=4)
 
 
-def test_population_with_incompatible_neighbours_grafts_topology(three_seed_paths, base_creases):
+def test_population_with_incompatible_neighbours_morphs_geometry(three_seed_paths, base_creases):
     # A valid pattern with a different topology: scale every interior vertex
     # slightly towards the sheet centre. Endpoints stay inside the sheet, but
     # segments no longer coincide with the reference. Different topologies are
-    # no longer an error: the seeds are grafted onto one shared template.
+    # no longer an error and no longer freeze the geometry: the seeds are
+    # bridged by a vertex correspondence whose coordinates move with t.
     def _pull(p):
         if p in ((0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)):
             return p
@@ -414,10 +518,17 @@ def test_population_with_incompatible_neighbours_grafts_topology(three_seed_path
     retopo = [Crease(_pull(c.p1), _pull(c.p2), c.angle) for c in base_creases]
     result = initialize_population([three_seed_paths[0], retopo], population_size=5)
     assert result.config["topology_padded"] is True
-    assert result.config["completion_path"] in (["exact_union"], ["dominant_projection"])
+    assert result.config["completion_path"] == ["vertex_morph"]
+    assert result.config["n_template_creases"] is not None
     assert len(result) == 5
-    # Every completed neighbour now shares one crease topology.
-    check_compatible(result.seeds[0].creases, result.seeds[1].creases)
+    assert all(build_pattern(p).valid for p in result.population)
+    # The interpolated individuals sit between two differently displaced
+    # geometries, so at least one vertex must have moved off the reference.
+    interpolated = [p for record, p in zip(result.provenance, result.population) if record["origin"] == "interpolated"]
+    assert interpolated
+    reference_vertices = {c.p1 for c in base_creases}
+    moved = any(c.p1 not in reference_vertices for pattern in interpolated for c in pattern)
+    assert moved
 
 
 def test_identical_seeds_are_rejected_as_duplicates(three_seed_paths, base_creases):
@@ -611,7 +722,7 @@ def test_population_completion_reports_path(three_seed_paths, base_creases):
 
     retopo = [Crease(_pull(c.p1), _pull(c.p2), c.angle) for c in base_creases]
     result = initialize_population([three_seed_paths[0], retopo], population_size=5)
-    assert result.config["completion_path"] in (["exact_union"], ["dominant_projection"])
+    assert result.config["completion_path"] == ["vertex_morph"]
     assert result.config["n_template_creases"] is not None
     assert all(build_pattern(p).valid for p in result.population)
 

@@ -26,8 +26,10 @@ from .geometry import build_pattern
 from .initialization import (
     IncompatibleSeedsError,
     InitialPopulation,
+    MorphPlan,
     SeedError,
     SeedPattern,
+    build_morph_plan,
     check_compatible,
     complete_topology,
     edit_interpolate,
@@ -35,6 +37,7 @@ from .initialization import (
     interpolate_seeds,
     load_seed,
     load_seeds,
+    morph_interpolate,
 )
 from .model import compile_model, generate_xml
 from .patterns import (
@@ -47,7 +50,7 @@ from .plotting import plot_creases, plot_pattern
 from .serialization import CREASE_SCHEMA, load_creases_from_json, normalize_creases, save_creases_to_json
 from .types import Crease, Pattern, SimulationResult
 
-__version__ = "1.3.0"
+__version__ = "1.4.0"
 
 __all__ = [
     "CREASE_SCHEMA",
@@ -63,12 +66,14 @@ __all__ = [
     "IncompatibleSeedsError",
     "InitialPopulation",
     "M",
+    "MorphPlan",
     "Pattern",
     "S",
     "SeedError",
     "SeedPattern",
     "SimulationResult",
     "V",
+    "build_morph_plan",
     "build_pattern",
     "check_compatible",
     "compile_model",
@@ -86,6 +91,7 @@ __all__ = [
     "load_default_creases",
     "load_seed",
     "load_seeds",
+    "morph_interpolate",
     "normalize_creases",
     "paper_centroid",
     "plot_creases",

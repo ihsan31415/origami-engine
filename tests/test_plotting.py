@@ -57,6 +57,22 @@ def test_plot_creases_colours_by_fold_direction():
     assert ax.lines[1].get_color() == "crimson"
 
 
+def test_plot_creases_draws_passive_hinges_faintly():
+    creases = [
+        Crease((0.0, 0.0), (1.0, 0.0), 0.5),  # valley
+        Crease((0.0, 0.5), (1.0, 0.5), 0.0),  # passive morph hinge
+    ]
+    _fig, ax = plt.subplots()
+    plot_creases(creases, ax, legend=True)
+    passive = ax.lines[1]
+    assert passive.get_linestyle() == ":"
+    assert passive.get_color() == "0.55"
+    assert passive.get_alpha() == pytest.approx(0.7)
+    assert passive.get_linewidth() < ax.lines[0].get_linewidth()
+    labels = [text.get_text() for text in ax.get_legend().get_texts()]
+    assert "Passive (0°)" in labels
+
+
 def test_plot_creases_overlays_require_pattern(default_creases, default_pattern):
     _fig, (plain, overlay) = plt.subplots(1, 2)
     plot_creases(default_creases, plain, pat=default_pattern)

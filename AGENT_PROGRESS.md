@@ -109,3 +109,30 @@ geo/angle space of *topology-compatible* crease patterns.
 - [x] `examples/05_plot_pattern.py`, `examples/06_seed_interpolation.py` run green.
 - [x] Docs updated: POPULATION_INITIALIZATION (new completion section), API_REFERENCE,
       ARCHITECTURE, IMPLEMENTATION_REPORT.
+
+## Phase 7 — Vertex-coordinate morphing (replaces the static graft)
+
+- [x] `MorphPlan` (`positions_a/b`, `edges`, `angles_a/b`, passive counts, `at(t)`).
+- [x] `build_morph_plan`: pad sparser seed with midpoint vertices (both halves
+      keep the original fold), match B→A (scipy rectangular assignment when
+      importable, deterministic greedy fallback), split edges at matched
+      vertices, union the crease sets with `0°` hinges for missing edges.
+- [x] Sliver-safe fallback: if the union fails `build_pattern(...).valid` on
+      sampled `t`, morph over a shared valid template with per-seed warped
+      coordinates (corner-pinned matching + inverse-distance-weighted
+      displacement). Free-form vs lattice now valid at every sampled `t`.
+- [x] `edit_interpolate` uses the plan for incompatible pairs and keeps exact
+      `t = 0/1`; `initialize_population` reports `completion_path
+      == ["vertex_morph"]` and one plan per segment.
+- [x] Public exports `MorphPlan`, `build_morph_plan`, `morph_interpolate`.
+- [x] `plot_creases` draws `0°` hinges faint grey dotted + `Passive (0°)` legend key.
+- [x] Tests: different topology never raises, coordinates move, unequal counts
+      pad, passive hinges within `MAX_FOLD`, shared vertices stay shared, exact
+      endpoint blends, determinism, input immutability, public exports; both
+      population tests updated to `["vertex_morph"]`. 103 passed (1 expected
+      failure from the user's uncommitted reference edit).
+- [x] Notebook section 8: two deliberately different seeds rendered at
+      `t = 0.14 … 0.86` via `plot_creases`; 12/12 code cells, 7 figures, 0 errors.
+- [x] `ruff check`, `ruff format --check`, `mypy origami_engine` clean.
+- [x] Docs: POPULATION_INITIALIZATION, IMPLEMENTATION_REPORT §11, API_REFERENCE,
+      ARCHITECTURE, CHANGELOG.
